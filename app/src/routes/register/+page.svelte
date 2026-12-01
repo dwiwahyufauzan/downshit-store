@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import { enhance } from '$app/forms';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
@@ -138,10 +139,9 @@
 
 				<div>
 					<label for="password" class="label">Password</label>
-					<input
+					<PasswordInput
 						id="password"
 						name="password"
-						type="password"
 						required
 						autocomplete="new-password"
 						placeholder="Minimal 8 karakter huruf & angka"
@@ -155,10 +155,9 @@
 
 				<div>
 					<label for="confirmPassword" class="label">Ulangi password</label>
-					<input
+					<PasswordInput
 						id="confirmPassword"
 						name="confirmPassword"
-						type="password"
 						required
 						autocomplete="new-password"
 						placeholder="Ulangi password di atas"

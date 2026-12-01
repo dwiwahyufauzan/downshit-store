@@ -22,6 +22,7 @@ export type ProductEditFormErrors = {
 	sizes?: string[];
 	image?: string[];
 	isBundleable?: string[];
+	voucherEligible?: string[];
 	isActive?: string[];
 };
 
@@ -85,6 +86,7 @@ export const actions = {
 			price: fd.get('price'),
 			weightGrams: fd.get('weightGrams'),
 			isBundleable: fd.get('isBundleable') === 'on',
+			voucherEligible: fd.get('voucherEligible') === 'on',
 			isActive: fd.get('isActive') === 'on'
 		};
 		// Perubahan ukuran: tambah (dengan stok awal) & hapus (hanya yang stoknya 0)
@@ -243,6 +245,7 @@ export const actions = {
 						weightGrams: d.weightGrams,
 						imageUrl: finalPrimaryUrl,
 						isBundleable: d.isBundleable,
+						voucherEligible: d.voucherEligible,
 						isActive: d.isActive
 					})
 					.where(eq(products.id, id))

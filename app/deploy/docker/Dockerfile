@@ -1,7 +1,7 @@
 # Opsi C (Docker). BELUM DIUJI di mesin pengembangan (Docker tidak terpasang). Konteks build = folder app/:
 #   docker build -f deploy/docker/Dockerfile -t downshit .
 # ---- build ----
-FROM node:22-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ COPY . .
 RUN npm run build
 
 # ---- runtime ----
-FROM node:22-bookworm-slim AS runtime
+FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./

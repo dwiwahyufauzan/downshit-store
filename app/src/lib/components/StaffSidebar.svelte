@@ -13,6 +13,7 @@
 	import TrendingUp from '@lucide/svelte/icons/trending-up';
 	import Activity from '@lucide/svelte/icons/activity';
 	import User from '@lucide/svelte/icons/user';
+	import Star from '@lucide/svelte/icons/star';
 
 	type Item = { label: string; href: string; badge?: number; exact?: boolean };
 	let { title = 'Portal', items = [] }: { title?: string; items?: Item[] } = $props();
@@ -20,6 +21,15 @@
 	const pathname = $derived(page?.url?.pathname ?? '');
 	const isActive = (i: Item) =>
 		i.exact ? pathname === i.href : pathname === i.href || pathname.startsWith(i.href + '/');
+
+	// Di layar sempit menu berupa deretan yang digeser: bawa menu aktif ke tengah agar jelas ada menu lain di kiri/kanan
+	let nav = $state<HTMLElement>();
+	$effect(() => {
+		void pathname;
+		const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+		if (!nav || !el || nav.scrollWidth <= nav.clientWidth) return;
+		nav.scrollTo({ left: el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2 });
+	});
 </script>
 
 <aside class="w-full shrink-0 md:sticky md:top-24 md:w-60 md:self-start print:hidden">
@@ -31,8 +41,9 @@
 
 	<!-- Navigasi sidebar: horizontal scroll di mobile, list vertikal rapi di desktop -->
 	<nav
+		bind:this={nav}
 		aria-label="Menu {title}"
-		class="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-2 md:mx-0 md:flex-col md:gap-1 md:px-0 md:pb-0"
+		class="relative -mx-4 flex gap-1.5 overflow-x-auto px-4 pb-2 md:mx-0 md:flex-col md:gap-1 md:px-0 md:pb-0"
 	>
 		{#each items ?? [] as i (i.href)}
 			{@const active = isActive(i)}
@@ -123,6 +134,13 @@
 						/>
 					{:else if i.href.includes('laporan')}
 						<TrendingUp
+							size={16}
+							class="shrink-0 transition-colors {active
+								? 'text-paper'
+								: 'text-smoke group-hover:text-ink'}"
+						/>
+					{:else if i.href.includes('ulasan')}
+						<Star
 							size={16}
 							class="shrink-0 transition-colors {active
 								? 'text-paper'

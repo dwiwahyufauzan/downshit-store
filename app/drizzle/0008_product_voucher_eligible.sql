@@ -1,0 +1,1 @@
+ALTER TABLE `products` ADD `voucher_eligible` integer DEFAULT true NOT NULL;

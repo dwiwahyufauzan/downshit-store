@@ -130,6 +130,9 @@
 			<!-- Harga -->
 			<div class="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
 				<p class="price text-2xl {data.savings > 0 ? 'text-sale' : ''}">{formatRupiah(b.price)}</p>
+				<p class="mt-1 text-xs font-bold tracking-[0.08em] text-smoke uppercase">
+					Paket bundling · tidak berlaku voucher
+				</p>
 				{#if data.normalPrice > b.price}
 					<p class="price-old text-sm">{formatRupiah(data.normalPrice)}</p>
 				{/if}

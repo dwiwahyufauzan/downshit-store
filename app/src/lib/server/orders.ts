@@ -124,6 +124,8 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 		const orderId = createdOrder.id;
 		const meta = { type: 'penjualan', refType: 'order', refId: orderId, by: userId } as const;
 		let subtotal = 0;
+		// bagian subtotal yang berhak voucher: produk satuan non-eksklusif saja (paket bundling tidak pernah)
+		let voucherBase = 0;
 
 		for (const ln of lines) {
 			if (ln.productId) {
@@ -141,6 +143,7 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 
 				const lineSubtotal = p.price * ln.quantity;
 				subtotal += lineSubtotal;
+				if (p.voucherEligible) voucherBase += lineSubtotal;
 				tx.insert(orderItems)
 					.values({
 						orderId,
@@ -220,7 +223,7 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 		let discount = 0;
 		let appliedCode: string | null = null;
 		if (ship.voucherCode) {
-			const chk = checkVoucher(tx, ship.voucherCode, userId, subtotal);
+			const chk = checkVoucher(tx, ship.voucherCode, userId, voucherBase, new Date(), subtotal);
 			if (!chk.ok) throw new OrderError(chk.message);
 			if (!redeemVoucher(tx, chk.voucher.id, userId, orderId)) {
 				throw new OrderError('Kuota voucher ini baru saja habis.');

@@ -138,6 +138,7 @@ export async function findActiveProductBySlug(slug: string) {
 			description: products.description,
 			imageUrl: products.imageUrl,
 			isBundleable: products.isBundleable,
+			voucherEligible: products.voucherEligible,
 			categoryId: products.categoryId,
 			categoryName: categories.name,
 			categorySlug: categories.slug

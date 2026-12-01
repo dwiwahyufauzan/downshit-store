@@ -16,7 +16,11 @@ Website e-commerce streetwear lokal (Subang) untuk skripsi. Tiga peran: **konsum
 - Akun: daftar/login, **lupa password lewat email**, kelola sesi, notifikasi status pesanan (email + WhatsApp).
 - **Banner promo** di beranda untuk voucher yang ditampilkan admin.
 
-**Admin**: produk & kategori (ukuran, berat, galeri foto), bundling, pembelian/restock, stok, pesanan (verifikasi
+**Voucher**: berlaku hanya untuk produk satuan. Paket bundling tidak pernah bisa memakai voucher, dan produk bisa
+ditandai **eksklusif** (kotak "Boleh memakai voucher" di form produk) agar harganya tidak ikut dipotong. Potongan
+dan minimal belanja dihitung dari subtotal produk yang berhak saja.
+
+**Admin**: produk & kategori (ukuran, berat, galeri foto, status eksklusif/tanpa voucher), bundling, pembelian/restock, stok, pesanan (verifikasi
 pembayaran, resi, pembatalan), pelanggan, ulasan (moderasi), **voucher & promo**, pengaturan toko.
 
 **Owner**: laporan penjualan (diskon voucher terhitung, ekspor CSV), aktivitas, ringkasan stok.

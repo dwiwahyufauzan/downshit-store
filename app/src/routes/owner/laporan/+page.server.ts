@@ -1,6 +1,6 @@
 import { requireRole } from '#lib/server/guards';
 import { pageParam } from '#lib/server/sql';
-import { parseRange } from '#lib/server/time';
+import { parseRange, rangePresets, todayWib } from '#lib/server/time';
 import {
 	bundleComponentUnits,
 	bundleVsSingle,
@@ -32,6 +32,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	return {
 		range: { dari: r.dari, sampai: r.sampai, error: r.error ?? null },
+		presets: rangePresets(todayWib()),
 		status,
 		page,
 		totalPages: Math.max(1, Math.ceil(list.total / PER_PAGE)),

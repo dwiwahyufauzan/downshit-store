@@ -21,6 +21,8 @@ const base = {
 		maxMsg: 'Berat maksimal 50.000 gram (50 kg)'
 	}),
 	isBundleable: z.boolean().default(false),
+	// produk eksklusif (false) tidak bisa memakai voucher; bawaan: boleh
+	voucherEligible: z.boolean().default(true),
 	isActive: z.boolean().default(false)
 };
 

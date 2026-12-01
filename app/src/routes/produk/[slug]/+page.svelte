@@ -214,6 +214,11 @@
 
 			<div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
 				<p class="price text-2xl">{formatRupiah(p.price)}</p>
+				{#if !p.voucherEligible}
+					<p class="mt-1 text-xs font-bold tracking-[0.08em] text-smoke uppercase">
+						Produk eksklusif · tidak berlaku voucher
+					</p>
+				{/if}
 				{#if p.stock <= 0}
 					<span class="badge badge-danger">Stok habis</span>
 				{:else if p.stock <= data.lowStock}
@@ -262,6 +267,25 @@
 					{/if}
 				{:else if !data.user}
 					<div class="space-y-3">
+						{#if hasSizes}
+							<!-- Tamu boleh melihat ukuran yang tersedia sebelum diminta masuk -->
+							<div>
+								<p class="label">Ukuran tersedia</p>
+								<ul class="flex flex-wrap gap-2" data-testid="guest-sizes">
+									{#each data.sizes as s (s.label)}
+										<li
+											class="flex h-11 min-w-12 items-center justify-center border border-line px-3.5 text-sm font-semibold {s.stock <=
+											0
+												? 'text-smoke/60 line-through opacity-60'
+												: ''}"
+										>
+											{s.label}
+											{#if s.stock <= 0}<span class="sr-only">(habis)</span>{/if}
+										</li>
+									{/each}
+								</ul>
+							</div>
+						{/if}
 						<p class="text-sm text-smoke">Masuk ke akunmu untuk mulai berbelanja.</p>
 						<a href="/login?next=/produk/{p.slug}" class="btn btn-primary btn-lg btn-block">
 							Masuk untuk membeli

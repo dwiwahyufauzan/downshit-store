@@ -61,6 +61,21 @@
 	<Breadcrumb items={[{ label: 'Keranjang', href: '/keranjang' }, { label: 'Checkout' }]} />
 	<PageHeader title="Checkout" meta="{data.totalItems} item" />
 
+	<!-- Posisi di alur belanja: berguna di layar kecil karena halaman ini panjang -->
+	<ol
+		class="mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold tracking-[0.12em] uppercase"
+		aria-label="Tahapan belanja"
+		data-testid="checkout-steps"
+	>
+		<li class="text-smoke">Keranjang</li>
+		<li class="text-smoke" aria-hidden="true">/</li>
+		<li aria-current="step" class="border-b-2 border-ink pb-0.5">Alamat &amp; pembayaran</li>
+		<li class="text-smoke" aria-hidden="true">/</li>
+		<li class="text-smoke">{data.simulator ? 'Bayar (simulasi)' : 'Bayar'}</li>
+		<li class="text-smoke" aria-hidden="true">/</li>
+		<li class="text-smoke">Selesai</li>
+	</ol>
+
 	{#if form?.message}
 		<div class="mt-6">
 			<Alert type="error" message={form.message} />
@@ -74,7 +89,7 @@
 		<!-- Kiri: formulir & pembayaran -->
 		<div class="space-y-8">
 			<section class="panel">
-				<h2 class="panel-title">Alamat tujuan pengiriman</h2>
+				<h2 class="panel-title"><span class="text-smoke">01 ·</span> Alamat tujuan pengiriman</h2>
 
 				<div class="mt-6 space-y-5">
 					<div>
@@ -230,7 +245,7 @@
 
 			<!-- Pembayaran -->
 			<section class="panel bg-mist/50">
-				<h2 class="panel-title">Metode pembayaran</h2>
+				<h2 class="panel-title"><span class="text-smoke">02 ·</span> Metode pembayaran</h2>
 
 				<div class="mt-5">
 					<PaymentMethodPicker options={data.paymentOptions} bind:value={method} />
@@ -258,24 +273,29 @@
 						Setelah pesanan dibuat, transfer total pembayaran ke rekening resmi toko berikut.
 					</p>
 
-					<dl class="mt-4 grid gap-px border border-line bg-line sm:grid-cols-2">
-						<div class="bg-paper p-4">
-							<dt class="eyebrow">Bank tujuan</dt>
-							<dd class="mt-1 text-base font-bold">{data.settings.bankName ?? 'BCA'}</dd>
-						</div>
-						<div class="bg-paper p-4">
-							<dt class="eyebrow">Atas nama</dt>
-							<dd class="mt-1 text-base font-bold uppercase">
-								{data.settings.bankHolder ?? 'DOWNSHIT STORE'}
-							</dd>
-						</div>
-						<div class="bg-paper p-4 sm:col-span-2">
-							<dt class="eyebrow">Nomor rekening</dt>
-							<dd class="display mt-1 text-2xl tracking-[0.04em] tabular-nums">
-								{data.settings.bankNumber ?? '-'}
-							</dd>
-						</div>
-					</dl>
+					{#if data.settings.bankNumber && data.settings.bankName && data.settings.bankHolder}
+						<dl class="mt-4 grid gap-px border border-line bg-line sm:grid-cols-2">
+							<div class="bg-paper p-4">
+								<dt class="eyebrow">Bank tujuan</dt>
+								<dd class="mt-1 text-base font-bold">{data.settings.bankName}</dd>
+							</div>
+							<div class="bg-paper p-4">
+								<dt class="eyebrow">Atas nama</dt>
+								<dd class="mt-1 text-base font-bold uppercase">{data.settings.bankHolder}</dd>
+							</div>
+							<div class="bg-paper p-4 sm:col-span-2">
+								<dt class="eyebrow">Nomor rekening</dt>
+								<dd class="display mt-1 text-2xl tracking-[0.04em] tabular-nums">
+									{data.settings.bankNumber}
+								</dd>
+							</div>
+						</dl>
+					{:else}
+						<p class="mt-4 border border-line bg-paper p-4 text-sm text-smoke">
+							Nomor rekening toko belum diatur. Setelah pesanan dibuat, hubungi toko lewat WhatsApp
+							untuk meminta rekening tujuan.
+						</p>
+					{/if}
 				{/if}
 
 				<p class="mt-4 flex items-center gap-2 text-xs text-smoke">
@@ -303,6 +323,7 @@
 							<p class="truncate text-xs font-bold tracking-[0.06em] uppercase">{item.name}</p>
 							<p class="mt-0.5 text-xs text-smoke">
 								{item.quantity} &times; {formatRupiah(item.price)}
+								{#if !item.voucherEligible}&middot; tanpa voucher{/if}
 							</p>
 							{#if item.sizeParts.length > 0}
 								<p class="mt-0.5 text-xs font-semibold tracking-[0.06em] uppercase">
@@ -319,6 +340,13 @@
 				{/each}
 			</ul>
 
+			{#if data.voucherSubtotal < data.subtotal}
+				<p class="mt-5 text-xs text-smoke">
+					Voucher hanya berlaku untuk {formatRupiah(data.voucherSubtotal)} dari {formatRupiah(
+						data.subtotal
+					)}. Paket bundling dan produk eksklusif tidak ikut dipotong.
+				</p>
+			{/if}
 			<VoucherBox
 				initialCode={(form?.values as { voucherCode?: string } | undefined)?.voucherCode ?? ''}
 				error={form?.errors?.voucherCode?.[0]}

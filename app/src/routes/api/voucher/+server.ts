@@ -18,7 +18,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
 	const code = url.searchParams.get('code') ?? '';
 	const cart = await getCartDetails(user.id);
-	const r = checkVoucher(db, code, user.id, cart.subtotal);
+	const r = checkVoucher(db, code, user.id, cart.voucherSubtotal, new Date(), cart.subtotal);
 	return json(
 		r.ok
 			? { ok: true, code: r.voucher.code, discount: r.discount, description: r.voucher.description }

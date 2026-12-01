@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { ORDER_STATUS, STATUS_LABEL } from '#lib/constants';
 	import { formatDate, formatRupiah } from '#lib/utils/format';
+	import { thumbOf } from '#lib/utils/image';
 	import { waktuRelatif } from '#lib/utils/relative-time';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import type { PageProps } from './$types';
@@ -66,8 +67,15 @@
 					<li>
 						<a
 							href="/pesanan/{o.code}"
-							class="group -mx-1 grid items-center gap-x-6 gap-y-3 px-1 py-5 transition-colors hover:bg-mist sm:-mx-3 sm:grid-cols-[1fr_auto_auto] sm:px-3"
+							class="group -mx-1 grid grid-cols-[3.5rem_1fr] items-center gap-x-4 gap-y-3 px-1 py-5 transition-colors hover:bg-mist sm:-mx-3 sm:grid-cols-[3.5rem_1fr_auto_auto] sm:gap-x-6 sm:px-3"
 						>
+							<div
+								class="product-media row-span-2 !aspect-square w-14 shrink-0 sm:row-span-1 [&_img]:!object-contain"
+							>
+								{#if o.firstImage}
+									<img src={thumbOf(o.firstImage)} alt="" loading="lazy" />
+								{/if}
+							</div>
 							<div class="min-w-0">
 								<div class="flex flex-wrap items-center gap-3">
 									<span class="text-sm font-bold tracking-[0.1em] uppercase tabular-nums">
@@ -75,7 +83,15 @@
 									</span>
 									<StatusBadge status={o.status} />
 								</div>
-								<p class="mt-1.5 text-xs text-smoke">
+								{#if o.firstName}
+									<p class="mt-1.5 truncate text-xs font-semibold">
+										{o.firstName}{#if o.lineCount > 1}
+											<span class="font-normal text-smoke">
+												dan {o.lineCount - 1} barang lainnya</span
+											>{/if}
+									</p>
+								{/if}
+								<p class="mt-1 text-xs text-smoke">
 									Dipesan {formatDate(o.createdAt)} &middot; {o.itemCount} item
 								</p>
 								{#if o.status === 'menunggu_pembayaran' && o.expiresAt}
@@ -85,7 +101,7 @@
 								{/if}
 							</div>
 
-							<div class="sm:text-right">
+							<div class="col-start-2 sm:col-start-auto sm:text-right">
 								<p class="eyebrow">Total</p>
 								<p class="price mt-0.5 text-base">{formatRupiah(o.total)}</p>
 							</div>

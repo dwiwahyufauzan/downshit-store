@@ -24,17 +24,25 @@ export function computeDiscount(
 
 /** Satu pesan untuk semua penyebab "tidak bisa dipakai" agar tidak membocorkan detail voucher. */
 const INVALID = 'Kode voucher tidak valid atau sudah tidak berlaku.';
+const NOT_ELIGIBLE =
+	'Voucher tidak berlaku untuk item yang kamu pilih (paket bundling dan produk eksklusif tidak bisa memakai voucher).';
 
 /**
  * Periksa voucher untuk pengguna & subtotal tertentu: aktif, dalam periode, kuota total & per pengguna,
  * dan minimum belanja. Murni baca; pemakaian sebenarnya dicatat `redeemVoucher` di dalam transaksi pesanan.
+ *
+ * `subtotal` = subtotal yang BERHAK voucher: hanya produk satuan yang tidak eksklusif (paket bundling tidak
+ * pernah). Dihitung `getCartDetails` (pratinjau) dan `createOrderOnce` (pesanan). Potongan dan minimal belanja
+ * dihitung dari angka ini. `cartSubtotal` (opsional, subtotal seluruh item) hanya untuk memilih pesan yang tepat bila
+ * tidak ada satu pun item yang berhak.
  */
 export function checkVoucher(
 	ex: Exec,
 	rawCode: string,
 	userId: number,
 	subtotal: number,
-	now = new Date()
+	now = new Date(),
+	cartSubtotal = subtotal
 ): VoucherCheck {
 	const code = normalizeVoucherCode(rawCode);
 	if (!code) return { ok: false, message: 'Masukkan kode voucher.' };
@@ -45,6 +53,7 @@ export function checkVoucher(
 	if ((v.startsAt && t < v.startsAt) || (v.endsAt && t > v.endsAt)) {
 		return { ok: false, message: INVALID };
 	}
+	if (subtotal <= 0 && cartSubtotal > 0) return { ok: false, message: NOT_ELIGIBLE };
 	if (v.usageLimit !== null && v.usedCount >= v.usageLimit) {
 		return { ok: false, message: 'Kuota voucher ini sudah habis.' };
 	}
@@ -59,7 +68,10 @@ export function checkVoucher(
 	if (subtotal < v.minSubtotal) {
 		return {
 			ok: false,
-			message: `Minimal belanja Rp ${v.minSubtotal.toLocaleString('id-ID')} untuk voucher ini.`
+			message:
+				cartSubtotal > subtotal
+					? `Minimal belanja Rp ${v.minSubtotal.toLocaleString('id-ID')} untuk produk yang berhak voucher (paket bundling dan produk eksklusif tidak dihitung).`
+					: `Minimal belanja Rp ${v.minSubtotal.toLocaleString('id-ID')} untuk voucher ini.`
 		};
 	}
 	const discount = computeDiscount(v, subtotal);

@@ -1,0 +1,98 @@
+# CI Downshit Store: tiap push/PR yang menyentuh app/ menjalankan pengecekan tipe, lint, seluruh tes
+# (unit + komponen + integrasi) dan tes end-to-end Playwright di peramban sungguhan.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/ci.yml']
+  pull_request:
+    paths: ['app/**', '.github/workflows/ci.yml']
+
+# commit baru membatalkan run lama di cabang yang sama
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Cek tipe, lint & tes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Pasang dependensi
+        run: npm ci
+
+      - name: Cek tipe (svelte-check)
+        run: npm run check
+
+      - name: Lint (Prettier + ESLint)
+        run: npm run lint
+
+      # Skema berubah tanpa file migrasi = deploy produksi akan salah. Gagal bila drizzle/ ikut berubah.
+      - name: Migrasi sudah dibuat untuk perubahan skema
+        run: |
+          npx drizzle-kit generate --name ci-drift-check
+          if [ -n "$(git status --porcelain drizzle)" ]; then
+            echo "::error::schema.ts berubah tetapi migrasi belum dibuat. Jalankan 'npm run db:generate' lalu commit folder drizzle/."
+            git status --short drizzle
+            exit 1
+          fi
+
+      - name: Tes (unit, komponen, integrasi)
+        run: npm run test:all
+
+  e2e:
+    name: Tes E2E (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            app/e2e/package-lock.json
+
+      - name: Pasang dependensi aplikasi
+        working-directory: app
+        run: npm ci
+
+      - name: Pasang Playwright + Chromium
+        working-directory: app/e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      # build produksi + database sementara + server dijalankan global-setup.ts
+      - name: Jalankan tes E2E
+        working-directory: app/e2e
+        run: npm test
+
+      - name: Unggah laporan & log bila gagal
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-laporan
+          path: |
+            app/e2e/playwright-report
+            app/e2e/test-results
+            app/.e2e/server.log
+          retention-days: 7

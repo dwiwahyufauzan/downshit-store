@@ -54,6 +54,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	const shippingCost = settings.shippingCost ?? 0;
 	const subtotal = cart.subtotal;
+	const voucherSubtotal = cart.voucherSubtotal;
 	const defaultAddress = userProfile ? addressOf(userProfile) : null;
 	const paymentOptions = await getPaymentOptions(settings);
 
@@ -83,7 +84,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		shippingApi: shippingApiEnabled(settings),
 		weightGrams: cart.selectedWeight,
 		shippingCost,
-		subtotal
+		subtotal,
+		voucherSubtotal
 	};
 };
 

@@ -65,6 +65,10 @@ const num = (v: string | undefined, fallback: number) => {
 const flag = (v: string | undefined, fallback: boolean) =>
 	v === 'true' ? true : v === 'false' ? false : fallback;
 
+/** Rekening tujuan transfer manual sudah diisi lengkap oleh admin? */
+export const bankConfigured = (s: Pick<StoreSettings, 'bankName' | 'bankNumber' | 'bankHolder'>) =>
+	Boolean(s.bankName.trim() && s.bankNumber.trim() && s.bankHolder.trim());
+
 export async function getSettings(): Promise<StoreSettings> {
 	const rows = await db.select().from(settings);
 	const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
@@ -75,9 +79,10 @@ export async function getSettings(): Promise<StoreSettings> {
 		shippingCost: num(map.shipping_flat_cost, 15000),
 		shippingOriginPostal: map.shipping_origin_postal ?? '',
 		shippingCouriers: map.shipping_couriers ?? 'jne,jnt,sicepat,anteraja',
-		bankName: map.bank_name ?? 'BCA',
-		bankNumber: map.bank_account_number ?? '1234567890',
-		bankHolder: map.bank_account_holder ?? 'Store Downshit',
+		// Tanpa nilai bawaan: rekening palsu tidak boleh sampai ke pelanggan. Admin wajib mengisinya di Pengaturan.
+		bankName: map.bank_name ?? '',
+		bankNumber: map.bank_account_number ?? '',
+		bankHolder: map.bank_account_holder ?? '',
 		lowStock: num(map.low_stock_threshold, 5),
 		paymentDeadlineHours: num(map.payment_deadline_hours, 24),
 		maxUnpaidOrders: num(map.max_unpaid_orders, 3),

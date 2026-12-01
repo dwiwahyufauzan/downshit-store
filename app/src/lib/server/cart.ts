@@ -222,6 +222,7 @@ export async function getCartDetails(userId: number) {
 			prodSlug: products.slug,
 			prodPrice: products.price,
 			prodWeight: products.weightGrams,
+			prodVoucherEligible: products.voucherEligible,
 			prodImage: products.imageUrl,
 			prodActive: products.isActive,
 			prodDeleted: products.deletedAt,
@@ -275,6 +276,7 @@ export async function getCartDetails(userId: number) {
 
 	const formattedItems = [];
 	let subtotal = 0;
+	let voucherSubtotal = 0;
 	let selectedUnits = 0;
 	let selectedWeight = 0;
 
@@ -296,8 +298,11 @@ export async function getCartDetails(userId: number) {
 		const lineSubtotal = price * it.quantity;
 		// hanya baris yang dicentang DAN tanpa masalah yang ikut dihitung
 		const unitWeight = isProduct ? (it.prodWeight ?? 0) : (bundleWeight.get(refId) ?? 0);
+		// paket bundling tidak pernah berhak voucher; produk satuan berhak kecuali ditandai eksklusif
+		const voucherEligible = isProduct && it.prodVoucherEligible !== false;
 		if (it.isSelected && !problem) {
 			subtotal += lineSubtotal;
+			if (voucherEligible) voucherSubtotal += lineSubtotal;
 			selectedUnits += it.quantity;
 			selectedWeight += unitWeight * it.quantity;
 		}
@@ -325,6 +330,7 @@ export async function getCartDetails(userId: number) {
 			size: it.size,
 			isSelected: it.isSelected,
 			unitWeight,
+			voucherEligible,
 			sizeParts,
 			maxStock,
 			subtotal: lineSubtotal,
@@ -338,6 +344,8 @@ export async function getCartDetails(userId: number) {
 		items: formattedItems,
 		/** Total baris yang dicentang & tanpa masalah (dasar checkout) */
 		subtotal,
+		/** Bagian dari `subtotal` yang berhak potongan voucher (tanpa paket bundling & produk eksklusif) */
+		voucherSubtotal,
 		/** Jumlah unit pada baris yang dicentang & tanpa masalah */
 		selectedUnits,
 		/** Berat total (gram) baris yang dicentang & tanpa masalah */

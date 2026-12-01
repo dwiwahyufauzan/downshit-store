@@ -142,6 +142,9 @@
 											</a>
 										</h2>
 										<p class="price mt-1 text-sm text-smoke">{formatRupiah(item.price)} / pcs</p>
+										{#if !item.voucherEligible}
+											<p class="mt-1 text-xs text-smoke">Tidak berlaku voucher</p>
+										{/if}
 										{#if item.sizeParts.length > 0}
 											<p class="mt-1 text-xs font-semibold tracking-[0.08em] uppercase">
 												{#if item.isProduct}

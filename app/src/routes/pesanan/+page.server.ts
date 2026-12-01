@@ -35,7 +35,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 				shippingCost: orders.shippingCost,
 				createdAt: orders.createdAt,
 				expiresAt: orders.expiresAt,
-				itemCount: sql<number>`(select coalesce(sum(oi.quantity), 0) from order_items oi where oi.order_id = orders.id)`
+				itemCount: sql<number>`(select coalesce(sum(oi.quantity), 0) from order_items oi where oi.order_id = orders.id)`,
+				// barang pertama pesanan: foto & nama untuk pengenal cepat di daftar (+ jumlah baris untuk "dan N lainnya")
+				firstImage: sql<
+					string | null
+				>`(select coalesce(p.image_url, b.image_url) from order_items oi left join products p on p.id = oi.product_id left join bundles b on b.id = oi.bundle_id where oi.order_id = orders.id order by oi.id limit 1)`,
+				firstName: sql<
+					string | null
+				>`(select oi.item_name from order_items oi where oi.order_id = orders.id order by oi.id limit 1)`,
+				lineCount: sql<number>`(select count(*) from order_items oi where oi.order_id = orders.id)`
 			})
 			.from(orders)
 			.where(where)

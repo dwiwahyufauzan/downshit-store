@@ -79,6 +79,19 @@
 				{/each}
 			</nav>
 
+			<nav class="flex flex-wrap items-center gap-1.5" aria-label="Pintasan periode">
+				{#each data.presets as pr (pr.id)}
+					<a
+						href="/owner/laporan?dari={pr.dari}&sampai={pr.sampai}&status={data.status}"
+						class="chip {data.range.dari === pr.dari && data.range.sampai === pr.sampai
+							? 'chip-on'
+							: ''}"
+					>
+						{pr.label}
+					</a>
+				{/each}
+			</nav>
+
 			<form method="GET" class="flex flex-wrap items-center gap-2">
 				<input type="hidden" name="status" value={data.status} />
 				<input

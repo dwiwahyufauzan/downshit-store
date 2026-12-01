@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isYmd, parseRange, todayWib, wibEnd, wibStamp, wibStart } from './time';
+import { isYmd, parseRange, rangePresets, todayWib, wibEnd, wibStamp, wibStart } from './time';
 
 const url = (q: string) => new URL(`http://x/laporan?${q}`);
 
@@ -77,5 +77,40 @@ describe('parseRange', () => {
 	it('default memakai tanggal WIB walau UTC masih bulan lalu', () => {
 		const r = parseRange(url(''), new Date('2026-10-31T20:00:00Z')); // 1 Nov 03:00 WIB
 		expect([r.dari, r.sampai]).toEqual(['2026-11-01', '2026-11-01']);
+	});
+});
+
+describe('rangePresets', () => {
+	const by = (today: string) => Object.fromEntries(rangePresets(today).map((p) => [p.id, p]));
+
+	it('tanggal 1: "bulan ini" hanya hari itu, "bulan lalu" penuh, 30 hari mundur lintas bulan', () => {
+		const p = by('2026-12-01');
+		expect(p['bulan-ini']).toMatchObject({ dari: '2026-12-01', sampai: '2026-12-01' });
+		expect(p['bulan-lalu']).toMatchObject({ dari: '2026-11-01', sampai: '2026-11-30' });
+		expect(p['7-hari']).toMatchObject({ dari: '2026-11-25', sampai: '2026-12-01' });
+		expect(p['30-hari']).toMatchObject({ dari: '2026-11-02', sampai: '2026-12-01' });
+	});
+
+	it('Januari: bulan lalu = Desember tahun sebelumnya; Maret: Februari (28/29 hari)', () => {
+		expect(by('2027-01-15')['bulan-lalu']).toMatchObject({
+			dari: '2026-12-01',
+			sampai: '2026-12-31'
+		});
+		expect(by('2026-03-10')['bulan-lalu']).toMatchObject({
+			dari: '2026-02-01',
+			sampai: '2026-02-28'
+		});
+		expect(by('2028-03-10')['bulan-lalu']).toMatchObject({
+			dari: '2028-02-01',
+			sampai: '2028-02-29'
+		});
+	});
+
+	it('semua pintasan lolos validasi parseRange (tanpa error, urutan benar)', () => {
+		for (const p of rangePresets('2026-12-01')) {
+			const r = parseRange(new URL(`http://x/?dari=${p.dari}&sampai=${p.sampai}`));
+			expect(r.error).toBeUndefined();
+			expect([r.dari, r.sampai]).toEqual([p.dari, p.sampai]);
+		}
 	});
 });

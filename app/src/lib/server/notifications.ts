@@ -6,6 +6,7 @@ import { mailEnabled, sendMail, textToHtml } from './mail';
 import { sendWhatsApp, waEnabled } from './wa-gateway';
 import { envVar } from './config';
 import { rupiah, tanggal } from '#lib/utils/format';
+import { bankText } from '#lib/utils/wa-messages';
 
 /** Kejadian pesanan yang memicu email ke pelanggan. */
 export type OrderEvent = 'dibuat' | 'dibayar' | 'ditolak' | 'dikirim' | 'selesai' | 'dibatalkan';
@@ -53,7 +54,7 @@ export async function notifyOrder(orderId: number, event: OrderEvent): Promise<v
 			subject = `Pesanan ${o.code} diterima, menunggu pembayaran`;
 			const deadline = o.expiresAt ? ` sebelum ${tanggal(o.expiresAt)}` : '';
 			const bank = cfg.payTransfer
-				? `\n\nTransfer bank: ${cfg.bankName} ${cfg.bankNumber} a.n. ${cfg.bankHolder}. Setelah transfer, unggah bukti pembayaran di halaman pesanan.`
+				? `\n\nTransfer bank: ${bankText(cfg)}. Setelah transfer, unggah bukti pembayaran di halaman pesanan.`
 				: '';
 			intro = `Pesananmu sudah kami terima. Selesaikan pembayaran${deadline}, jika tidak pesanan dibatalkan otomatis.${bank}`;
 			break;

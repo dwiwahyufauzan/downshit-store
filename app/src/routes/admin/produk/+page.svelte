@@ -255,6 +255,11 @@
 										{:else}
 											<span class="badge badge-muted">Nonaktif</span>
 										{/if}
+										{#if !prod.voucherEligible}
+											<span class="badge badge-outline mt-1" title="Tidak bisa memakai voucher"
+												>Tanpa voucher</span
+											>
+										{/if}
 									</td>
 									<td>
 										<div class="flex justify-end gap-2">
@@ -272,7 +277,7 @@
 												}}
 											>
 												<input type="hidden" name="id" value={prod.id} />
-												<button type="submit" class="btn btn-tool btn-danger-outline">Hapus</button>
+												<button type="submit" class="btn btn-tool btn-quiet-danger">Hapus</button>
 											</form>
 										</div>
 									</td>

@@ -7,6 +7,7 @@ import { db } from './db';
 import { categories, orders, products, users } from './db/schema';
 import { contains } from './sql';
 import { getSettings } from './settings';
+import { anyLowStock } from './stock-low';
 import { getSizesFor } from './sizes';
 import { wibEnd, wibStart } from './time';
 import type { OrderStatus } from '#lib/constants';
@@ -30,7 +31,7 @@ export async function listAdminProducts(f: AdminProductFilters) {
 		isNull(products.deletedAt),
 		f.q ? contains(products.name, f.q) : undefined,
 		f.categoryId ? eq(products.categoryId, f.categoryId) : undefined,
-		f.lowOnly ? lte(products.stock, lowStock) : undefined
+		f.lowOnly ? anyLowStock(lowStock) : undefined
 	);
 
 	const [totalRow] = await db.select({ count: count() }).from(products).where(where);
@@ -47,6 +48,7 @@ export async function listAdminProducts(f: AdminProductFilters) {
 			stock: products.stock,
 			imageUrl: products.imageUrl,
 			isBundleable: products.isBundleable,
+			voucherEligible: products.voucherEligible,
 			isActive: products.isActive,
 			categoryName: categories.name
 		})

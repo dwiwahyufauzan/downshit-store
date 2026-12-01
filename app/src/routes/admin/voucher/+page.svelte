@@ -293,7 +293,9 @@
 						</div>
 						<p class="text-xs text-smoke md:col-span-4">
 							Tanggal mengikuti zona waktu WIB. Kosongkan tanggal atau kuota bila voucher tidak
-							dibatasi.
+							dibatasi. Voucher tidak berlaku untuk paket bundling dan produk yang ditandai "tanpa
+							voucher" (atur di Ubah produk); potongan serta minimal belanja dihitung dari produk
+							yang berhak saja.
 						</p>
 					</fieldset>
 
@@ -434,9 +436,7 @@
 													}}
 												>
 													<input type="hidden" name="id" value={x.id} />
-													<button type="submit" class="btn btn-tool btn-danger-outline"
-														>Hapus</button
-													>
+													<button type="submit" class="btn btn-tool btn-quiet-danger">Hapus</button>
 												</form>
 											{/if}
 										</div>

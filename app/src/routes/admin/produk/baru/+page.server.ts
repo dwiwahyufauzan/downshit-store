@@ -22,6 +22,7 @@ export type ProductFormErrors = {
 	sizes?: string[];
 	image?: string[];
 	isBundleable?: string[];
+	voucherEligible?: string[];
 	isActive?: string[];
 };
 
@@ -49,6 +50,7 @@ export const actions = {
 			weightGrams: fd.get('weightGrams'),
 			stock: fd.get('stock'),
 			isBundleable: fd.get('isBundleable') === 'on',
+			voucherEligible: fd.get('voucherEligible') === 'on',
 			isActive: fd.get('isActive') === 'on'
 		};
 		// Ukuran (opsional): stok awal dihitung dari stok tiap ukuran, jadi field "stok awal" diabaikan
@@ -119,6 +121,7 @@ export const actions = {
 							stock: d.stock,
 							imageUrl,
 							isBundleable: d.isBundleable,
+							voucherEligible: d.voucherEligible,
 							isActive: d.isActive
 						})
 						.returning({ id: products.id })
