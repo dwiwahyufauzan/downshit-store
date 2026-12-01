@@ -31,9 +31,9 @@ vi.mock('$app/env/private', () => ({
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from './db';
-import { orders, payments } from './db/schema';
+import { orders, payments, vouchers } from './db/schema';
 import { setSetting } from './settings';
-import { cancelOrder, expireUnpaidOrders } from './orders';
+import { cancelOrder, createOrderFromCart, expireUnpaidOrders } from './orders';
 import { confirmPayment, submitPaymentProof } from './order-flow';
 import {
 	applyGatewayStatus,
@@ -54,12 +54,15 @@ import {
 	adminId,
 	buyer2Id,
 	buyerId,
+	cartAdd,
 	catchResult,
 	expireNow,
+	kaosId,
 	logsOf,
 	newOrder,
 	orderOf,
 	paysOf,
+	SHIP,
 	useOrdersFixture
 } from './orders.fixture';
 
@@ -220,6 +223,23 @@ describe('mulai pembayaran online', () => {
 		expect(body.expiry.duration).toBeGreaterThan(24 * 60 - 3);
 		expect(body.expiry.duration).toBeLessThanOrEqual(24 * 60);
 		expect(logsOf(orderId).map((l) => l.action)).toContain('payment.start');
+	});
+
+	it('pesanan bervoucher: jumlah item_details (termasuk diskon negatif) = gross_amount', async () => {
+		await enable('ewallet');
+		db.insert(vouchers).values({ code: 'HEMAT10', type: 'percent', value: 10 }).run();
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		const { code } = await createOrderFromCart(buyerId, { ...SHIP, voucherCode: 'HEMAT10' });
+		await startOnlinePayment(code, buyerId, 'ewallet');
+
+		const snap = calls.find((c) => c.url.includes('/snap/v1/transactions'))!;
+		const body = snap.body as {
+			transaction_details: { gross_amount: number };
+			item_details: { name: string; price: number; quantity: number }[];
+		};
+		expect(body.transaction_details.gross_amount).toBe(105_000);
+		expect(body.item_details.reduce((s, i) => s + i.price * i.quantity, 0)).toBe(105_000);
+		expect(body.item_details.some((i) => i.price < 0)).toBe(true);
 	});
 
 	it('memakai ulang halaman bayar untuk metode yang sama (tanpa transaksi baru)', async () => {

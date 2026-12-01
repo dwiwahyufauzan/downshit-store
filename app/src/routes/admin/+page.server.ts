@@ -1,9 +1,10 @@
-import { and, asc, count, desc, eq, gte, isNull, lte } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, gte, isNull, lte } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { orders, products, users } from '#lib/server/db/schema';
 import { requireRole } from '#lib/server/guards';
-import { getSettings } from '#lib/server/settings';
+import { bankConfigured, getSettings } from '#lib/server/settings';
 import { getSizesFor } from '#lib/server/sizes';
+import { anyLowStock } from '#lib/server/stock-low';
 import { runLightMaintenance } from '#lib/server/order-flow';
 import { todayWib, wibStart } from '#lib/server/time';
 
@@ -11,7 +12,8 @@ export const load = async ({ locals }) => {
 	requireRole(locals, 'admin');
 	void runLightMaintenance();
 
-	const { lowStock } = await getSettings();
+	const cfg = await getSettings();
+	const { lowStock } = cfg;
 
 	const [toConfirmRow] = await db
 		.select({ n: count() })
@@ -38,6 +40,12 @@ export const load = async ({ locals }) => {
 		.select({ n: count() })
 		.from(products)
 		.where(and(isNull(products.deletedAt), gte(products.stock, 1), lte(products.stock, lowStock)));
+
+	// Produk yang total stoknya masih aman, tetapi ada ukuran yang habis/menipis (mis. ukuran M habis)
+	const [sizeAlertRow] = await db
+		.select({ n: count() })
+		.from(products)
+		.where(and(isNull(products.deletedAt), gt(products.stock, lowStock), anyLowStock(lowStock)));
 
 	const recent = await db
 		.select({
@@ -87,10 +95,13 @@ export const load = async ({ locals }) => {
 			toShip: toShipRow?.n ?? 0,
 			today: todayOrdersRow?.n ?? 0,
 			empty: emptyRow?.n ?? 0,
-			low: lowRow?.n ?? 0
+			low: lowRow?.n ?? 0,
+			sizeAlert: sizeAlertRow?.n ?? 0
 		},
 		recent,
 		lowest: lowestWithSizes,
-		lowStock
+		lowStock,
+		// rekening transfer belum diisi → pelanggan tidak punya tujuan transfer (peringatan di dashboard)
+		bankMissing: cfg.payTransfer && !bankConfigured(cfg)
 	};
 };

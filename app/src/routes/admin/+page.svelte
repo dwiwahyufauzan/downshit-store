@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '#lib/components/Alert.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import StockBadge from '#lib/components/StockBadge.svelte';
@@ -15,6 +16,18 @@
 
 <div>
 	<PageHeader title="Dashboard" />
+
+	{#if data.bankMissing}
+		<div class="mt-4">
+			<Alert
+				type="warning"
+				message="Rekening transfer bank belum diisi, jadi pelanggan tidak tahu ke mana harus mentransfer. Lengkapi di Pengaturan sebelum toko dibuka."
+			/>
+			<a href="/admin/pengaturan" class="mt-2 inline-block text-sm font-bold underline"
+				>Buka Pengaturan</a
+			>
+		</div>
+	{/if}
 
 	<!-- Kartu metrik -->
 	<div class="mt-6 grid gap-px border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
@@ -50,9 +63,12 @@
 				<span class="eyebrow">Stok menipis / habis</span>
 				<ArrowUpRight size={16} class="text-smoke group-hover:text-ink" />
 			</div>
-			<div class="display mt-4 text-5xl">{data.metrics.low + data.metrics.empty}</div>
+			<div class="display mt-4 text-5xl">
+				{data.metrics.low + data.metrics.empty + data.metrics.sizeAlert}
+			</div>
 			<p class="mt-3 text-xs text-smoke">
-				{data.metrics.empty} habis, {data.metrics.low} menipis (&le; {data.lowStock})
+				{data.metrics.empty} habis, {data.metrics.low} menipis (&le; {data.lowStock}), {data.metrics
+					.sizeAlert} ada ukuran habis/menipis
 			</p>
 		</a>
 

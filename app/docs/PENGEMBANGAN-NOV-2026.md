@@ -16,23 +16,32 @@ otomatis; fitur yang bergantung layanan luar **mati secara bawaan** dan aplikasi
 
 ## 2. Pelanggan
 
-| Fitur                                     | Ringkas                                                                                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Pilih item untuk checkout**             | Kotak centang per item di keranjang; item tak dicentang tetap tersimpan (`cart_items.is_selected`)                                                                                     |
-| **Alamat terstruktur**                    | Provinsi → kota/kab → kecamatan → desa (data resmi, 83 ribu desa, lokal) + kode pos + alamat detail; alamat default di profil, pilihan "pakai alamat profil / alamat baru" di checkout |
-| **Lupa password lewat email**             | Tautan sekali pakai 1 jam, hanya hash token disimpan, semua sesi lama dicabut, tidak membocorkan daftar akun                                                                           |
-| **Notifikasi pesanan** (email + WhatsApp) | Dikirim **setelah commit** (`afterCommit`), kegagalan kirim tidak menggagalkan pesanan                                                                                                 |
-| **Ongkir per tujuan & berat**             | Biteship; harga selalu dihitung ulang di server; cadangan ongkir flat                                                                                                                  |
-| **Voucher**                               | Persen/nominal, minimal belanja, batas potongan, kuota total & per pelanggan, periode; kuota atomik & kembali saat pesanan batal                                                       |
-| **Banner promo di beranda**               | Voucher yang ditandai admin; tidak tampil bila jatah pelanggan itu habis                                                                                                               |
-| **Foto di ulasan**                        | Maks. 3 foto, di-encode ulang (EXIF dibuang), thumbnail, tampil publik                                                                                                                 |
-| **"Kabari saya saat stok tersedia"**      | Dikirim job pemeliharaan (sekali per permintaan)                                                                                                                                       |
+| Fitur                                     | Ringkas                                                                                                                                                                                                                                                           |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Pilih item untuk checkout**             | Kotak centang per item di keranjang; item tak dicentang tetap tersimpan (`cart_items.is_selected`)                                                                                                                                                                |
+| **Alamat terstruktur**                    | Provinsi → kota/kab → kecamatan → desa (data resmi, 83 ribu desa, lokal) + kode pos + alamat detail; alamat default di profil, pilihan "pakai alamat profil / alamat baru" di checkout                                                                            |
+| **Lupa password lewat email**             | Tautan sekali pakai 1 jam, hanya hash token disimpan, semua sesi lama dicabut, tidak membocorkan daftar akun                                                                                                                                                      |
+| **Notifikasi pesanan** (email + WhatsApp) | Dikirim **setelah commit** (`afterCommit`), kegagalan kirim tidak menggagalkan pesanan                                                                                                                                                                            |
+| **Ongkir per tujuan & berat**             | Biteship; harga selalu dihitung ulang di server; cadangan ongkir flat                                                                                                                                                                                             |
+| **Voucher**                               | Persen/nominal, minimal belanja, batas potongan, kuota total & per pelanggan, periode; kuota atomik & kembali saat pesanan batal. Paket bundling & produk eksklusif (`products.voucher_eligible = 0`) tidak berhak; potongan dihitung dari subtotal produk berhak |
+| **Banner promo di beranda**               | Voucher yang ditandai admin; tidak tampil bila jatah pelanggan itu habis                                                                                                                                                                                          |
+| **Foto di ulasan**                        | Maks. 3 foto, di-encode ulang (EXIF dibuang), thumbnail, tampil publik                                                                                                                                                                                            |
+| **"Kabari saya saat stok tersedia"**      | Dikirim job pemeliharaan (sekali per permintaan)                                                                                                                                                                                                                  |
 
 ## 3. Admin
 
 Halaman **Voucher & promo** (status efektif, ringkasan, filter, pratinjau potongan, salin kode, tampil di beranda),
 berat produk (untuk ongkir), kode pos asal & kurir di Pengaturan, moderasi ulasan berfoto, laporan dengan kolom
 diskon (pendapatan = subtotal − diskon).
+
+## 3b. Penyempurnaan UI/UX (Desember 2026)
+
+Hasil telaah tampilan di peramban (desktop & HP): kartu stok dashboard admin kini menghitung produk dengan **ukuran**
+habis/menipis; pintasan periode di laporan owner; bayangan tepi pada tabel yang bisa digeser; bayangan tipis di
+bawah navbar beranda agar menu putih terbaca di atas foto terang; menu admin di HP menggulir ke menu aktif;
+tamu melihat ukuran produk sebelum diminta masuk; tombol tampilkan/sembunyikan password
+(`PasswordInput.svelte`); pemilih berkas berbahasa Indonesia (`FileInput.svelte`); penanda tahap & nomor bagian
+di checkout; foto + nama barang di riwayat pesanan; tombol Hapus di daftar admin dibuat lebih tenang.
 
 ## 4. Struktur kode
 

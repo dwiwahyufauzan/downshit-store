@@ -384,6 +384,18 @@
 		background: var(--color-danger);
 		color: #fff;
 	}
+	/* Aksi hapus di baris daftar: tenang secara visual, baru merah saat disorot (konfirmasi tetap muncul) */
+	.btn-quiet-danger {
+		border-color: transparent;
+		background: transparent;
+		color: var(--color-smoke);
+	}
+	.btn-quiet-danger:hover:not(:disabled),
+	.btn-quiet-danger:focus-visible:not(:disabled) {
+		border-color: var(--color-danger);
+		background: var(--color-danger-bg);
+		color: var(--color-danger);
+	}
 	.btn-sm {
 		padding: 0.625rem 1rem;
 		font-size: 0.6875rem;
@@ -619,7 +631,25 @@
 	.table-wrap {
 		overflow-x: auto;
 		border: 1px solid var(--color-line);
-		background: var(--color-paper);
+		background-color: var(--color-paper);
+		/* bayangan tepi: muncul di sisi yang masih bisa digeser (petunjuk geser di layar sempit) */
+		background-image:
+			linear-gradient(to right, var(--color-paper) 30%, transparent),
+			linear-gradient(to left, var(--color-paper) 30%, transparent),
+			linear-gradient(to right, color-mix(in srgb, var(--color-ink) 22%, transparent), transparent),
+			linear-gradient(to left, color-mix(in srgb, var(--color-ink) 22%, transparent), transparent);
+		background-position:
+			left center,
+			right center,
+			left center,
+			right center;
+		background-repeat: no-repeat;
+		background-size:
+			2rem 100%,
+			2rem 100%,
+			0.75rem 100%,
+			0.75rem 100%;
+		background-attachment: local, local, scroll, scroll;
 	}
 	.data-table {
 		width: 100%;

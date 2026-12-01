@@ -19,7 +19,8 @@
 </script>
 
 <footer class="mt-20 border-t border-line bg-ink text-paper print:hidden">
-	<div class="container-shop py-10 sm:py-12">
+	<!-- pb ekstra: tombol WhatsApp melayang tidak boleh menutupi baris hak cipta -->
+	<div class="container-shop pt-10 pb-20 sm:pt-12 sm:pb-20">
 		<div class="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
 			<!-- Brand -->
 			<div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import Alert from '#lib/components/Alert.svelte';
@@ -160,10 +161,9 @@
 			>
 				<div>
 					<label for="currentPassword" class="label">Password saat ini</label>
-					<input
+					<PasswordInput
 						id="currentPassword"
 						name="currentPassword"
-						type="password"
 						required
 						autocomplete="current-password"
 					/>
@@ -171,10 +171,9 @@
 
 				<div>
 					<label for="newPassword" class="label">Password baru</label>
-					<input
+					<PasswordInput
 						id="newPassword"
 						name="newPassword"
-						type="password"
 						required
 						autocomplete="new-password"
 						placeholder="Min. 8 karakter"
@@ -188,10 +187,9 @@
 
 				<div>
 					<label for="confirmPassword" class="label">Ulangi password baru</label>
-					<input
+					<PasswordInput
 						id="confirmPassword"
 						name="confirmPassword"
-						type="password"
 						required
 						autocomplete="new-password"
 						aria-invalid={form?.passwordErrors?.confirmPassword ? 'true' : undefined}

@@ -32,9 +32,10 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { isRedirect } from '@sveltejs/kit';
 import { db } from './db';
-import { payments, reviewImages } from './db/schema';
+import { eq } from 'drizzle-orm';
+import { bundles, payments, products, reviewImages } from './db/schema';
 import { createSession } from './auth';
-import { cancelOrder } from './orders';
+import { cancelOrder, createOrderFromCart } from './orders';
 import { completeOrder, shipOrder } from './order-flow';
 import * as detail from '../../routes/pesanan/[kode]/+page.server';
 import * as riwayat from '../../routes/pesanan/+page.server';
@@ -42,10 +43,13 @@ import * as uploads from '../../routes/uploads/[...path]/+server';
 import {
 	GUEST,
 	PNG,
+	SHIP,
 	U,
 	adminId,
 	buyer2Id,
 	buyerId,
+	bundleId,
+	cartAdd,
 	catchResult,
 	kaosId,
 	newOrder,
@@ -209,6 +213,51 @@ describe('halaman konsumen: kepemilikan, upload bukti, pembatalan (route)', () =
 			url: new URL('http://x/pesanan?status=dibatalkan')
 		} as never)) as { orders: { status: string }[] };
 		expect(cancelled.orders.map((o) => o.status)).toEqual(['dibatalkan']);
+	});
+
+	it('riwayat memuat foto & nama barang pertama + jumlah baris (produk berfoto, bundling, tanpa foto)', async () => {
+		db.update(products)
+			.set({ imageUrl: '/uploads/products/kaos-1.webp' })
+			.where(eq(products.id, kaosId))
+			.run();
+		db.update(bundles)
+			.set({ imageUrl: '/uploads/bundles/paket-1.webp' })
+			.where(eq(bundles.id, bundleId))
+			.run();
+
+		// pesanan 1: kaos (berfoto) + topi (tanpa foto) → barang pertama = kaos, 2 baris
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		await cartAdd(buyerId, 'product', topiId, 1);
+		const multi = await createOrderFromCart(buyerId, SHIP);
+		// pesanan 2: hanya paket bundling → foto & nama paket
+		await cartAdd(buyerId, 'bundle', bundleId, 1);
+		const paket = await createOrderFromCart(buyerId, SHIP);
+		// pesanan 3: hanya topi (tanpa foto) → firstImage null
+		const polos = await newOrder(buyerId, topiId, 1);
+
+		const r = (await riwayat.load({
+			locals: U(buyerId),
+			url: new URL('http://x/pesanan')
+		} as never)) as {
+			orders: {
+				code: string;
+				firstImage: string | null;
+				firstName: string | null;
+				lineCount: number;
+			}[];
+		};
+		const by = (code: string) => r.orders.find((o) => o.code === code)!;
+		expect(by(multi.code)).toMatchObject({
+			firstImage: '/uploads/products/kaos-1.webp',
+			firstName: 'Kaos Classic - L',
+			lineCount: 2
+		});
+		expect(by(paket.code)).toMatchObject({
+			firstImage: '/uploads/bundles/paket-1.webp',
+			firstName: 'Paket Hemat',
+			lineCount: 1
+		});
+		expect(by(polos.code)).toMatchObject({ firstImage: null, firstName: 'Topi', lineCount: 1 });
 	});
 });
 

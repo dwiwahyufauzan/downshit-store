@@ -219,6 +219,7 @@ CREATE TABLE `products` (
 	`weight_grams` integer DEFAULT 300 NOT NULL,
 	`image_url` text,
 	`is_bundleable` integer DEFAULT true NOT NULL,
+	`voucher_eligible` integer DEFAULT true NOT NULL,
 	`is_active` integer DEFAULT true NOT NULL,
 	`deleted_at` text,
 	`created_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,

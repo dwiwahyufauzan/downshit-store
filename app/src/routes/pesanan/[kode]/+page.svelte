@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FileInput from '#lib/components/FileInput.svelte';
 	import Alert from '#lib/components/Alert.svelte';
 	import Breadcrumb from '#lib/components/Breadcrumb.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -367,26 +368,33 @@
 						<dl class="mt-6 grid gap-px border border-line bg-line sm:grid-cols-2">
 							<div class="bg-paper p-4 sm:col-span-2">
 								<dt class="eyebrow">Rekening tujuan</dt>
-								<dd class="mt-1 text-sm font-bold uppercase">
-									{data.settings.bankName ?? 'BCA'} &middot; a.n.
-									{data.settings.bankHolder ?? 'DOWNSHIT STORE'}
-								</dd>
-								<dd class="mt-2 flex flex-wrap items-center justify-between gap-3">
-									<span class="display text-2xl tracking-[0.04em] tabular-nums">
-										{data.settings.bankNumber ?? '-'}
-									</span>
-									<button
-										type="button"
-										onclick={() => copyToClipboard(data.settings.bankNumber ?? '', 'rek')}
-										class="btn btn-sm"
-									>
-										{#if copied === 'rek'}
-											<Check size={14} /> Tersalin
-										{:else}
-											<Copy size={14} /> Salin
-										{/if}
-									</button>
-								</dd>
+								{#if data.settings.bankNumber && data.settings.bankName && data.settings.bankHolder}
+									<dd class="mt-1 text-sm font-bold uppercase">
+										{data.settings.bankName} &middot; a.n.
+										{data.settings.bankHolder}
+									</dd>
+									<dd class="mt-2 flex flex-wrap items-center justify-between gap-3">
+										<span class="display text-2xl tracking-[0.04em] tabular-nums">
+											{data.settings.bankNumber}
+										</span>
+										<button
+											type="button"
+											onclick={() => copyToClipboard(data.settings.bankNumber, 'rek')}
+											class="btn btn-sm"
+										>
+											{#if copied === 'rek'}
+												<Check size={14} /> Tersalin
+											{:else}
+												<Copy size={14} /> Salin
+											{/if}
+										</button>
+									</dd>
+								{:else}
+									<dd class="mt-1 text-sm text-smoke">
+										Nomor rekening toko belum diatur. Hubungi toko lewat WhatsApp untuk meminta
+										rekening tujuan sebelum mentransfer.
+									</dd>
+								{/if}
 							</div>
 							<div class="bg-paper p-4 sm:col-span-2">
 								<dt class="eyebrow">Total yang harus ditransfer</dt>
@@ -406,13 +414,13 @@
 								Format JPG, PNG, atau WEBP. Maksimal {data.maxUploadMb} MB.
 							</p>
 							<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-								<input
-									type="file"
+								<FileInput
 									id="proofImage"
 									name="proofImage"
 									accept="image/jpeg,image/png,image/webp"
 									required
-									class="block w-full min-w-0 text-xs text-smoke file:mr-4 file:cursor-pointer file:border-0 file:bg-ink file:px-4 file:py-2.5 file:text-xs file:font-semibold file:tracking-[0.12em] file:text-paper file:uppercase"
+									label="Pilih foto bukti"
+									class="w-full sm:flex-1"
 								/>
 								<button type="submit" class="btn btn-primary shrink-0">
 									<Upload size={14} /> Kirim bukti

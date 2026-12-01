@@ -40,6 +40,7 @@ import {
 	carts,
 	orderItems,
 	orders,
+	productSizes,
 	products,
 	purchaseItems,
 	purchases,
@@ -58,6 +59,8 @@ import { resetCustomerPassword, setCustomerActive } from './customer-admin';
 import { uniqueSlug } from './slug';
 import { settingsSchema } from '../schemas/settings';
 import { verifyPassword } from './auth';
+import { listAdminProducts } from './admin-lists';
+import * as adminDashboard from '../../routes/admin/+page.server';
 import * as kategori from '../../routes/admin/kategori/+page.server';
 
 let adminId: number;
@@ -509,5 +512,56 @@ describe('Kategori & slug', () => {
 		expect(dup.status).toBe(400);
 		expect(dup.data.errors.name[0]).toContain('sudah dipakai');
 		await expect(call('create', { name: 'Hoodie' }, custId)).rejects.toMatchObject({ status: 403 });
+	});
+});
+
+describe('stok menipis memperhitungkan ukuran (dashboard & filter)', () => {
+	const U = (id: number, role: 'admin') => ({
+		user: { id, role, name: 'x', email: 'x@x.id', mustChangePassword: false },
+		sessionId: 's'
+	});
+	// A: total stok 10 (> ambang 5) tetapi ukuran S habis; B: total 3 (menipis); C: 20 tanpa ukuran
+	const sizeUp = () =>
+		db
+			.insert(productSizes)
+			.values([
+				{ productId: aId, label: 'S', stock: 0 },
+				{ productId: aId, label: 'M', stock: 10 }
+			])
+			.run();
+
+	it('kartu dashboard: produk dengan ukuran habis terhitung terpisah dari yang menipis/habis', async () => {
+		sizeUp();
+		const d = (await adminDashboard.load({ locals: U(adminId, 'admin') } as never)) as {
+			metrics: { empty: number; low: number; sizeAlert: number };
+		};
+		expect(d.metrics).toMatchObject({ empty: 0, low: 1, sizeAlert: 1 }); // low = B, sizeAlert = A
+	});
+
+	it('tanpa ukuran bermasalah, sizeAlert = 0 dan tidak menggandakan hitungan', async () => {
+		db.insert(productSizes)
+			.values([
+				{ productId: aId, label: 'S', stock: 5 },
+				{ productId: aId, label: 'M', stock: 5 }
+			])
+			.run();
+		// A: total 10, ukuran 5 & 5 → keduanya ≤ ambang 5 → tetap bermasalah (konsisten dengan panel stok terendah)
+		let d = (await adminDashboard.load({ locals: U(adminId, 'admin') } as never)) as {
+			metrics: { sizeAlert: number };
+		};
+		expect(d.metrics.sizeAlert).toBe(1);
+		db.update(productSizes).set({ stock: 6 }).where(eq(productSizes.productId, aId)).run();
+		d = (await adminDashboard.load({ locals: U(adminId, 'admin') } as never)) as {
+			metrics: { sizeAlert: number };
+		};
+		expect(d.metrics.sizeAlert).toBe(0);
+	});
+
+	it('filter "stok menipis" (stok & daftar produk) ikut menampilkan produk dengan ukuran habis', async () => {
+		sizeUp();
+		const ov = await getStockOverview({ lowOnly: true });
+		expect(ov.products.map((p) => p.name).sort()).toEqual(['Produk A', 'Produk B']);
+		const list = await listAdminProducts({ q: '', categoryId: null, lowOnly: true, page: 1 });
+		expect(list.products.map((p) => p.name).sort()).toEqual(['Produk A', 'Produk B']);
 	});
 });

@@ -28,6 +28,13 @@ describe('productCreateSchema (TC-003-02/03/04)', () => {
 		});
 	});
 
+	it('voucherEligible: bawaan true bila tidak dikirim; false dihormati', () => {
+		expect(productCreateSchema.parse(prod).voucherEligible).toBe(true);
+		expect(productCreateSchema.parse({ ...prod, voucherEligible: false }).voucherEligible).toBe(
+			false
+		);
+	});
+
 	it.each([
 		['nama kosong', { name: '' }, 'minimal 3'],
 		['nama 2 huruf', { name: 'ab' }, 'minimal 3'],

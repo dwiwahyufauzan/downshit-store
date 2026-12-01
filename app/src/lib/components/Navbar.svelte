@@ -285,11 +285,18 @@
 			<PromoBar {promos} />
 		{/if}
 		<header
-			class="transition-all duration-300 {isTransparent
+			class="relative transition-all duration-300 {isTransparent
 				? 'border-transparent bg-transparent text-white'
 				: 'border-b border-line bg-paper/95 text-ink backdrop-blur'}"
 		>
-			<div class="container-shop grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-4">
+			<!-- Bayangan tipis di atas foto hero agar menu putih tetap terbaca di atas langit/foto terang -->
+			<div
+				aria-hidden="true"
+				class="pointer-events-none absolute inset-x-0 top-0 -bottom-10 bg-gradient-to-b from-black/55 to-transparent transition-opacity duration-300 {isTransparent
+					? 'opacity-100'
+					: 'opacity-0'}"
+			></div>
+			<div class="container-shop relative grid h-16 grid-cols-[1fr_auto_1fr] items-center gap-4">
 				<!-- Kiri: menu -->
 				<div class="flex items-center">
 					<button

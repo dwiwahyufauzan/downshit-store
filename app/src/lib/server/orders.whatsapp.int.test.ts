@@ -29,6 +29,7 @@ vi.mock('$app/env/private', () => ({
 }));
 
 import { db } from './db';
+import { setSetting } from './settings';
 import { orders, users } from './db/schema';
 import { eq } from 'drizzle-orm';
 import { cancelOrder, createOrderFromCart, expireUnpaidOrders } from './orders';
@@ -95,6 +96,9 @@ const proof = (code: string) => submitPaymentProof(code, buyerId, '/uploads/proo
 
 describe('WhatsApp admin → pelanggan menyesuaikan status pesanan', () => {
 	it('menunggu pembayaran: tagihan lengkap (barang, total, rekening, tautan, batas bayar)', async () => {
+		await setSetting('bank_name', 'BCA');
+		await setSetting('bank_account_number', '1234567890');
+		await setSetting('bank_account_holder', 'Store Downshit');
 		const o = await newOrder();
 		const d = await adminWa(o.code);
 		expect(d.waUrl).toMatch(/^https:\/\/wa\.me\/6281234567890\?text=/);

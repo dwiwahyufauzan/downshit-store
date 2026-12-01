@@ -54,6 +54,13 @@ export type WaStore = {
 	autoCompleteDays: number;
 };
 
+/** Rekening tujuan untuk dicantumkan di pesan; bila belum diatur admin, pelanggan diminta menanyakannya. */
+export function bankText(s: Pick<WaStore, 'bankName' | 'bankNumber' | 'bankHolder'>): string {
+	return s.bankName.trim() && s.bankNumber.trim() && s.bankHolder.trim()
+		? `${s.bankName} ${s.bankNumber} a.n. ${s.bankHolder}`
+		: '(rekening toko; mohon tanyakan nomornya ke toko)';
+}
+
 /** Menentukan apakah ada dana pelanggan yang harus dikembalikan saat pesanan dibatalkan */
 export function refundCase(payments: { status: string; note: string | null }[]): RefundCase {
 	if (payments.some((p) => p.status === 'dikembalikan')) return 'dikembalikan';
@@ -112,7 +119,7 @@ function refundParagraph(o: WaOrder, who: 'kami' | 'anda'): string {
 export function messageToCustomer(o: WaOrder, s: WaStore): { topic: string; text: string } {
 	const hi = `Halo ${o.recipientName}, kami dari ${s.name}.`;
 	const code = `*${o.code}*`;
-	const bank = `${s.bankName} ${s.bankNumber} a.n. ${s.bankHolder}`;
+	const bank = bankText(s);
 
 	switch (o.status) {
 		case 'menunggu_pembayaran': {

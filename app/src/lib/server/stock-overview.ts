@@ -68,10 +68,11 @@ export async function getStockOverview(opts: { q?: string; lowOnly?: boolean } =
 		db,
 		all.map((r) => r.id)
 	);
+	// "menipis" = total stok ≤ ambang ATAU ada ukuran yang stoknya ≤ ambang (ukuran habis ikut terhitung)
+	const needsAttention = (r: (typeof all)[number]) =>
+		r.stock <= lowStock || (sizesOf.get(r.id) ?? []).some((s) => s.stock <= lowStock);
 	const rows: ((typeof all)[number] & { sizes: SizeRow[] })[] = all
-		.filter(
-			(r) => (!q || r.name.toLowerCase().includes(q)) && (!opts.lowOnly || r.stock <= lowStock)
-		)
+		.filter((r) => (!q || r.name.toLowerCase().includes(q)) && (!opts.lowOnly || needsAttention(r)))
 		.map((r) => ({ ...r, sizes: sizesOf.get(r.id) ?? [] }));
 
 	return {

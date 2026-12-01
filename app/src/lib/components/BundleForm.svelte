@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FileInput from '#lib/components/FileInput.svelte';
 	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import Alert from '#lib/components/Alert.svelte';
@@ -223,13 +224,12 @@
 					<label for="image" class="label">
 						{mode === 'edit' ? 'Ganti foto paket (opsional)' : 'Foto paket bundling'}
 					</label>
-					<input
+					<FileInput
 						id="image"
 						name="image"
-						type="file"
 						accept="image/jpeg,image/png,image/webp"
 						onchange={onPick}
-						class="block w-full text-xs text-smoke file:mr-3 file:border file:border-ink file:bg-paper file:px-3 file:py-2 file:text-[11px] file:font-semibold file:tracking-[0.14em] file:text-ink file:uppercase hover:file:bg-ink hover:file:text-paper"
+						label="Pilih foto"
 					/>
 					<p class="hint">
 						JPG, PNG, atau WEBP maks 2 MB{mode === 'edit'

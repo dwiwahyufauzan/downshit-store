@@ -45,11 +45,15 @@ async function seed() {
 		low_stock_threshold: '5',
 		store_name: 'Downshit Store',
 		store_whatsapp: '6283867358863',
-		shipping_flat_cost: '15000',
-		bank_name: 'BCA',
-		bank_account_number: '1234567890',
-		bank_account_holder: 'Downshit Store'
+		shipping_flat_cost: '15000'
 	};
+	// Rekening contoh hanya untuk pengembangan: di produksi admin wajib mengisi rekening asli di Admin > Pengaturan,
+	// jangan sampai pelanggan melihat nomor palsu.
+	if (!isProd) {
+		defaultSettings.bank_name = 'BCA';
+		defaultSettings.bank_account_number = '1234567890';
+		defaultSettings.bank_account_holder = 'Downshit Store';
+	}
 
 	for (const [key, value] of Object.entries(defaultSettings)) {
 		// Hanya mengisi yang belum ada: seed ulang tidak boleh menimpa rekening/ongkir/WhatsApp yang sudah diatur admin

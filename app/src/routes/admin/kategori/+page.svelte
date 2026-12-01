@@ -170,7 +170,7 @@
 												}}
 											>
 												<input type="hidden" name="id" value={cat.id} />
-												<button type="submit" class="btn btn-tool btn-danger-outline">Hapus</button>
+												<button type="submit" class="btn btn-tool btn-quiet-danger">Hapus</button>
 											</form>
 										</div>
 									{/if}

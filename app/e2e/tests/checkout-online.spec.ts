@@ -76,7 +76,7 @@ test('daftar → keranjang (centang sebagian) → checkout QRIS + voucher → ki
 	await expect(page.getByText('E2E-RESI-0001')).toBeVisible();
 	page.once('dialog', (d) => d.accept());
 	await page.getByRole('button', { name: /Pesanan sudah diterima/ }).click();
-	await expect(page.getByText('Beri ulasan')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Beri ulasan' })).toBeVisible();
 
 	// 8) ulasan dengan foto
 	await page.locator('label:has(input[name="rating"][value="5"])').first().click();

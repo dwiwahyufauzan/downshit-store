@@ -262,3 +262,35 @@ describe('ubah produk dengan ukuran', () => {
 		expect(list.products.find((p) => p.id === id)?.sizes.map((s) => s.label)).toEqual(['S', 'M']);
 	});
 });
+
+describe('produk eksklusif (tanpa voucher)', () => {
+	it('baru: kotak "Boleh memakai voucher" dicentang → berhak; tidak dicentang → eksklusif', async () => {
+		await runCreate({ ...base(), name: 'Kaos Biasa', stock: '5', voucherEligible: 'on' });
+		await runCreate({ ...base(), name: 'Kaos Eksklusif', stock: '5' });
+		expect(productByName('Kaos Biasa').voucherEligible).toBe(true);
+		expect(productByName('Kaos Eksklusif').voucherEligible).toBe(false);
+	});
+
+	it('ubah: status berhak voucher bisa dimatikan & dinyalakan lagi tanpa mengubah stok', async () => {
+		await runCreate({ ...base(), stock: '7', voucherEligible: 'on' });
+		const id = productByName('Kaos Uji').id;
+
+		await runEdit(id, { ...base() }); // kotak tidak dicentang
+		expect(productByName('Kaos Uji')).toMatchObject({ voucherEligible: false, stock: 7 });
+
+		await runEdit(id, { ...base(), voucherEligible: 'on' });
+		expect(productByName('Kaos Uji')).toMatchObject({ voucherEligible: true, stock: 7 });
+	});
+
+	it('daftar produk admin membawa status voucher tiap produk', async () => {
+		await runCreate({ ...base(), name: 'Kaos Eksklusif', stock: '5' });
+		const list = await daftar.load({
+			locals: ADMIN(),
+			url: new URL('http://x/admin/produk')
+		} as never);
+		const row = (list as { products: { name: string; voucherEligible: boolean }[] }).products.find(
+			(x) => x.name === 'Kaos Eksklusif'
+		);
+		expect(row?.voucherEligible).toBe(false);
+	});
+});

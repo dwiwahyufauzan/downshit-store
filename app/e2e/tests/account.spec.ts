@@ -4,11 +4,10 @@ import { registerCustomer, serverLog, uniqueEmail } from './helpers';
 
 test('banner promo di beranda menampilkan voucher yang ditandai admin (tamu)', async ({ page }) => {
 	await page.goto('/');
-	const banner = page.getByTestId('promo-banner');
+	const banner = page.getByTestId('promo-bar');
 	await expect(banner).toBeVisible();
 	await expect(banner.getByTestId('promo-code')).toHaveText('E2E10');
-	await expect(banner).toContainText('Diskon 10%');
-	await expect(banner.getByRole('link', { name: 'Masuk' })).toBeVisible();
+	await expect(banner.getByTestId('promo-headline')).toContainText('Diskon 10%');
 });
 
 test('lupa password: tautan dari email (log) → password baru → login; tautan sekali pakai', async ({

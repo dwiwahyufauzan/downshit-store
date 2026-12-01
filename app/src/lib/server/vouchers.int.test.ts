@@ -31,6 +31,7 @@ vi.mock('$app/env/private', () => ({
 import { eq } from 'drizzle-orm';
 import { db } from './db';
 import { orders, products, voucherRedemptions, vouchers } from './db/schema';
+import { getCartDetails } from './cart';
 import { computeDiscount, checkVoucher, listHomeVouchers, voucherStatus } from './vouchers';
 import { cancelOrder, createOrderFromCart, expireUnpaidOrders } from './orders';
 import { salesSummary } from './reports';
@@ -43,12 +44,14 @@ import {
 	U,
 	adminId,
 	buyer2Id,
+	bundleId,
 	buyerId,
 	cartAdd,
 	catchResult,
 	expireNow,
 	kaosId,
 	stockOf,
+	topiId,
 	useOrdersFixture
 } from './orders.fixture';
 
@@ -194,6 +197,108 @@ describe('voucher di checkout', () => {
 		);
 		expect(s.revenue).toBe(90_000);
 		expect(s.gross).toBe(90_000 + ordersRow(o.orderId).shippingCost);
+	});
+});
+
+describe('voucher tidak berlaku untuk paket bundling & produk eksklusif', () => {
+	const exclusive = (id: number) =>
+		db.update(products).set({ voucherEligible: false }).where(eq(products.id, id)).run();
+
+	it('checkVoucher: tidak ada item berhak → pesan khusus; minimal belanja dihitung dari item berhak saja', () => {
+		mkVoucher({ minSubtotal: 120_000 });
+		expect(checkVoucher(db, 'HEMAT10', buyerId, 0, undefined, 130_000)).toMatchObject({
+			ok: false,
+			message: expect.stringMatching(/tidak berlaku untuk item/)
+		});
+		// total keranjang 230.000, tetapi yang berhak hanya 100.000 < minimal 120.000
+		expect(checkVoucher(db, 'HEMAT10', buyerId, 100_000, undefined, 230_000)).toMatchObject({
+			ok: false,
+			message: expect.stringMatching(/produk yang berhak voucher/)
+		});
+		expect(checkVoucher(db, 'HEMAT10', buyerId, 150_000, undefined, 230_000)).toMatchObject({
+			ok: true,
+			discount: 15_000
+		});
+	});
+
+	it('produk eksklusif saja + voucher → pesanan ditolak utuh (stok, keranjang, kuota tidak berubah)', async () => {
+		mkVoucher({ usageLimit: 5 });
+		exclusive(kaosId);
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		await expect(createOrderFromCart(buyerId, { ...SHIP, voucherCode: 'HEMAT10' })).rejects.toThrow(
+			/tidak berlaku untuk item/
+		);
+		expect(stockOf(kaosId)).toBe(10);
+		expect(db.select().from(orders).all()).toHaveLength(0);
+		expect(voucherRow().usedCount).toBe(0);
+		// tanpa voucher, produk eksklusif tetap bisa dibeli normal
+		const o = await createOrderFromCart(buyerId, SHIP);
+		expect(ordersRow(o.orderId)).toMatchObject({ subtotal: 100_000, discount: 0 });
+	});
+
+	it('paket bundling saja + voucher → ditolak; tanpa voucher tetap bisa dibeli', async () => {
+		mkVoucher();
+		await cartAdd(buyerId, 'bundle', bundleId, 1);
+		await expect(createOrderFromCart(buyerId, { ...SHIP, voucherCode: 'HEMAT10' })).rejects.toThrow(
+			/tidak berlaku untuk item/
+		);
+		expect(db.select().from(orders).all()).toHaveLength(0);
+		const o = await createOrderFromCart(buyerId, SHIP);
+		expect(ordersRow(o.orderId)).toMatchObject({ subtotal: 130_000, discount: 0 });
+	});
+
+	it('keranjang campuran: potongan hanya dari produk berhak (bundling & eksklusif tidak dipotong)', async () => {
+		mkVoucher(); // 10%
+		exclusive(topiId);
+		await cartAdd(buyerId, 'product', kaosId, 1); // 100.000 berhak
+		await cartAdd(buyerId, 'product', topiId, 1); // 50.000 eksklusif
+		await cartAdd(buyerId, 'bundle', bundleId, 1); // 130.000 bundling
+		const o = await createOrderFromCart(buyerId, { ...SHIP, voucherCode: 'HEMAT10' });
+		const row = ordersRow(o.orderId);
+		expect(row.subtotal).toBe(280_000);
+		expect(row.discount).toBe(10_000); // 10% × 100.000, bukan 10% × 280.000
+		expect(row.total).toBe(280_000 - 10_000 + row.shippingCost);
+	});
+
+	it('voucher nominal tidak boleh melebihi subtotal produk berhak', async () => {
+		mkVoucher({ type: 'fixed', value: 60_000 });
+		await cartAdd(buyerId, 'product', topiId, 1); // 50.000 berhak
+		await cartAdd(buyerId, 'bundle', bundleId, 1); // 130.000 tidak berhak
+		const o = await createOrderFromCart(buyerId, { ...SHIP, voucherCode: 'HEMAT10' });
+		expect(ordersRow(o.orderId).discount).toBe(50_000);
+	});
+
+	it('getCartDetails: voucherSubtotal hanya menghitung item tercentang, tanpa masalah, berhak voucher', async () => {
+		exclusive(topiId);
+		await cartAdd(buyerId, 'product', kaosId, 2);
+		await cartAdd(buyerId, 'product', topiId, 1);
+		await cartAdd(buyerId, 'bundle', bundleId, 1);
+		const c = await getCartDetails(buyerId);
+		expect(c.subtotal).toBe(200_000 + 50_000 + 130_000);
+		expect(c.voucherSubtotal).toBe(200_000);
+		expect(c.items.map((i) => [i.name, i.voucherEligible])).toEqual([
+			['Kaos Classic - L', true],
+			['Topi', false],
+			['Paket Hemat', false]
+		]);
+	});
+
+	it('GET /api/voucher: pratinjau memakai dasar item berhak; hanya bundling → pesan penolakan', async () => {
+		mkVoucher();
+		const call = async () =>
+			(
+				(await apiVoucher.GET({
+					locals: U(buyerId),
+					url: new URL('http://x/api/voucher?code=hemat10')
+				} as never)) as Response
+			).json();
+		await cartAdd(buyerId, 'bundle', bundleId, 1);
+		expect(await call()).toMatchObject({
+			ok: false,
+			message: expect.stringMatching(/tidak berlaku untuk item/)
+		});
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		expect(await call()).toMatchObject({ ok: true, discount: 10_000 });
 	});
 });
 

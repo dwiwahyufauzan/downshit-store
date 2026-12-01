@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FileInput from '#lib/components/FileInput.svelte';
 	import StarInput from '#lib/components/StarInput.svelte';
 	import Stars from '#lib/components/Stars.svelte';
 	import { formatDate } from '#lib/utils/format';
@@ -67,13 +68,12 @@
 							</div>
 							<div>
 								<label for="photos-{rp.productId}" class="label">Foto (opsional)</label>
-								<input
+								<FileInput
 									id="photos-{rp.productId}"
 									name="photos"
-									type="file"
 									accept="image/jpeg,image/png,image/webp"
 									multiple
-									class="block w-full min-w-0 text-xs text-smoke file:mr-4 file:cursor-pointer file:border file:border-ink file:bg-paper file:px-4 file:py-2.5 file:text-xs file:font-semibold file:tracking-[0.12em] file:text-ink file:uppercase hover:file:bg-ink hover:file:text-paper"
+									label="Pilih foto"
 								/>
 								<p class="hint">Maksimal 3 foto (JPG, PNG, atau WEBP).</p>
 							</div>

@@ -69,3 +69,24 @@ export function parseRange(url: URL, now = new Date()): Range {
 	if (days > MAX_DAYS) return build(defDari, today, `Rentang maksimal ${MAX_DAYS} hari.`);
 	return build(dari, sampai);
 }
+
+export type RangePreset = { id: string; label: string; dari: string; sampai: string };
+
+/** Pintasan rentang laporan (semua menurut WIB) dari tanggal `today` ('YYYY-MM-DD'). */
+export function rangePresets(today: string): RangePreset[] {
+	const ymd = (d: Date) => d.toISOString().slice(0, 10);
+	const [y, m] = today.split('-').map(Number);
+	const t = Date.parse(`${today}T00:00:00Z`);
+	const daysAgo = (n: number) => ymd(new Date(t - n * 86_400_000));
+	return [
+		{ id: 'bulan-ini', label: 'Bulan ini', dari: `${today.slice(0, 8)}01`, sampai: today },
+		{
+			id: 'bulan-lalu',
+			label: 'Bulan lalu',
+			dari: ymd(new Date(Date.UTC(y, m - 2, 1))),
+			sampai: ymd(new Date(Date.UTC(y, m - 1, 0)))
+		},
+		{ id: '7-hari', label: '7 hari terakhir', dari: daysAgo(6), sampai: today },
+		{ id: '30-hari', label: '30 hari terakhir', dari: daysAgo(29), sampai: today }
+	];
+}

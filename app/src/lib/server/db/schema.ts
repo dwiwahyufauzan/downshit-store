@@ -107,6 +107,8 @@ export const products = sqliteTable(
 		weightGrams: integer('weight_grams').notNull().default(300),
 		imageUrl: text('image_url'),
 		isBundleable: integer('is_bundleable', { mode: 'boolean' }).notNull().default(true),
+		// false = produk eksklusif: tidak ikut dihitung untuk potongan voucher (paket bundling selalu tak berlaku voucher)
+		voucherEligible: integer('voucher_eligible', { mode: 'boolean' }).notNull().default(true),
 		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 		deletedAt: text('deleted_at'),
 		createdAt: createdAt(),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	bankText,
 	cancelReasonText,
 	dataRequestMessage,
 	forgotPasswordMessage,
@@ -101,6 +102,19 @@ describe('cancelReasonText', () => {
 		expect(cancelReasonText('  ')).toBeNull();
 		expect(cancelReasonText(null)).toBeNull();
 		expect(cancelReasonText(' Salah ukuran ')).toBe('Salah ukuran');
+	});
+});
+
+describe('bankText', () => {
+	it('rekening lengkap dicantumkan apa adanya', () => {
+		expect(bankText(store)).toBe('BCA 1234567890 a.n. Store Downshit');
+	});
+
+	it('rekening belum diatur: tidak mencetak "a.n." kosong, pelanggan diminta menanyakan ke toko', () => {
+		const t = bankText({ ...store, bankNumber: '', bankHolder: '  ' });
+		expect(t).toContain('tanyakan');
+		expect(t).not.toContain('a.n.');
+		expect(messageToCustomer(order(), { ...store, bankNumber: '' }).text).toContain('tanyakan');
 	});
 });
 

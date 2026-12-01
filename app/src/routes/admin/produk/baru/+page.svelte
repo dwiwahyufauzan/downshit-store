@@ -1,4 +1,5 @@
 <script lang="ts">
+	import FileInput from '#lib/components/FileInput.svelte';
 	import { enhance } from '$app/forms';
 	import Alert from '#lib/components/Alert.svelte';
 	import Breadcrumb from '#lib/components/Breadcrumb.svelte';
@@ -328,15 +329,15 @@
 						<label for="image-picker" class="label">
 							{filesList.length > 0 ? 'Tambah foto lain' : 'Pilih file foto produk'}
 						</label>
-						<input
+						<FileInput
 							id="image-picker"
-							bind:this={fileInput}
+							bind:el={fileInput}
 							name="images"
-							type="file"
 							multiple
 							accept="image/jpeg,image/png,image/webp"
 							onchange={onPick}
-							class="block w-full text-xs text-smoke file:mr-3 file:border file:border-ink file:bg-paper file:px-3 file:py-2 file:text-[11px] file:font-semibold file:tracking-[0.14em] file:text-ink file:uppercase hover:file:bg-ink hover:file:text-paper"
+							label="Pilih foto"
+							showStatus={false}
 						/>
 						<p class="hint">
 							Bisa memilih lebih dari 1 foto. JPG, PNG, atau WEBP maks 2 MB per file. Foto pertama
@@ -361,6 +362,22 @@
 							<span class="block text-sm font-semibold">Izinkan masuk paket bundling</span>
 							<span class="hint !mt-0.5 block">
 								Produk dapat dipilih sebagai komponen paket bundling hemat.
+							</span>
+						</span>
+					</label>
+
+					<label class="flex items-start gap-3">
+						<input
+							type="checkbox"
+							name="voucherEligible"
+							checked={Boolean(v.voucherEligible ?? true)}
+							class="mt-0.5 shrink-0 accent-ink"
+						/>
+						<span>
+							<span class="block text-sm font-semibold">Boleh memakai voucher</span>
+							<span class="hint !mt-0.5 block">
+								Matikan untuk produk eksklusif: harganya tidak ikut dipotong voucher apa pun. Paket
+								bundling selalu tidak berlaku voucher.
 							</span>
 						</span>
 					</label>

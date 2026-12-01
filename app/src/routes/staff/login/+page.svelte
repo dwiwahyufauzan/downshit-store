@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PasswordInput from '#lib/components/PasswordInput.svelte';
 	import { enhance } from '$app/forms';
 	import { dev } from '$app/env';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -86,13 +87,11 @@
 
 				<div>
 					<label for="password" class="label">Password</label>
-					<input
+					<PasswordInput
 						id="password"
 						name="password"
-						type="password"
 						required
 						autocomplete="current-password"
-						placeholder="••••••••"
 						aria-invalid={form?.errors?.password ? 'true' : undefined}
 						aria-describedby={form?.errors?.password ? 'err-password' : undefined}
 					/>
