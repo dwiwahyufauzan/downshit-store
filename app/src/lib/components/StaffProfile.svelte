@@ -134,7 +134,7 @@
 		<!-- Ubah password (diutamakan di atas bila wajib) -->
 		<section
 			class="panel space-y-4 {mustChange && !form?.passwordSuccess
-				? 'order-first !border-ink'
+				? 'order-first border-ink!'
 				: ''}"
 			id="ubah-password"
 		>

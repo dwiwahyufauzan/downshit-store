@@ -140,7 +140,7 @@
 							/>
 							<span>
 								<span class="block text-sm font-semibold">Berulang</span>
-								<span class="hint !mt-0.5 block">
+								<span class="hint mt-0.5! block">
 									Hadiah diberikan lagi dengan target yang makin tinggi: target pertama sebesar
 									nilai di atas, lalu celahnya melebar tiap hadiah (mis. Rp 500.000 → Rp 1.500.000 →
 									Rp 3.000.000). Kosongkan untuk hadiah sekali saja.

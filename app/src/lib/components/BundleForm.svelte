@@ -429,7 +429,7 @@
 						/>
 						<span>
 							<span class="block text-sm font-semibold">Aktifkan di katalog bundling</span>
-							<span class="hint !mt-0.5 block">Konsumen langsung dapat memesan paket ini.</span>
+							<span class="hint mt-0.5! block">Konsumen langsung dapat memesan paket ini.</span>
 						</span>
 					</label>
 				</div>

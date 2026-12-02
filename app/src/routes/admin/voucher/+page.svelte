@@ -349,7 +349,7 @@
 								/>
 								<span>
 									Pasang otomatis di checkout
-									<span class="hint !mt-0.5 block">
+									<span class="hint mt-0.5! block">
 										Voucher muncul di dropdown voucher pelanggan dan yang paling hemat dipilihkan
 										otomatis, tanpa mengetik kode. Matikan untuk voucher khusus yang hanya bisa
 										dipakai dengan kode.
@@ -366,7 +366,7 @@
 								/>
 								<span>
 									Tampilkan di banner beranda
-									<span class="hint !mt-0.5 block">
+									<span class="hint mt-0.5! block">
 										Banner otomatis hilang dari pelanggan saat <strong>kuota total habis</strong>,
 										<strong>masa berlaku berakhir</strong>, atau pelanggan itu sudah mencapai
 										<strong>batas pemakaian per pelanggan</strong>. Biarkan mati untuk voucher
@@ -411,7 +411,7 @@
 					bind:value={q}
 					placeholder="Cari kode…"
 					aria-label="Cari kode voucher"
-					class="!w-full sm:!w-56"
+					class="w-full! sm:w-56!"
 				/>
 			</div>
 
@@ -437,13 +437,13 @@
 					<tbody>
 						{#if data.vouchers.length === 0}
 							<tr>
-								<td colspan="7" class="!py-10 text-center text-sm text-smoke">
+								<td colspan="7" class="py-10! text-center text-sm text-smoke">
 									Belum ada voucher. Buat voucher pertama lewat formulir di atas.
 								</td>
 							</tr>
 						{:else if shown.length === 0}
 							<tr>
-								<td colspan="7" class="!py-10 text-center text-sm text-smoke">
+								<td colspan="7" class="py-10! text-center text-sm text-smoke">
 									Tidak ada voucher yang cocok dengan filter.
 								</td>
 							</tr>

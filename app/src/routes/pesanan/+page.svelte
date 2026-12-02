@@ -70,7 +70,7 @@
 							class="group -mx-1 grid grid-cols-[3.5rem_1fr] items-center gap-x-4 gap-y-3 px-1 py-5 transition-colors hover:bg-mist sm:-mx-3 sm:grid-cols-[3.5rem_1fr_auto_auto] sm:gap-x-6 sm:px-3"
 						>
 							<div
-								class="product-media row-span-2 !aspect-square w-14 shrink-0 sm:row-span-1 [&_img]:!object-contain"
+								class="product-media row-span-2 aspect-square! w-14 shrink-0 sm:row-span-1 [&_img]:object-contain!"
 							>
 								{#if o.firstImage}
 									<img src={thumbOf(o.firstImage)} alt="" loading="lazy" />
@@ -78,7 +78,7 @@
 							</div>
 							<div class="min-w-0">
 								<div class="flex flex-wrap items-center gap-3">
-									<span class="text-sm font-bold tracking-[0.1em] uppercase tabular-nums">
+									<span class="text-sm font-bold tracking-widest uppercase tabular-nums">
 										{o.code}
 									</span>
 									<StatusBadge status={o.status} />

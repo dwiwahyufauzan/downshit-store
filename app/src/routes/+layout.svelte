@@ -75,7 +75,7 @@
 
 	{#if nav.slowTo}
 		<div
-			class="fixed inset-x-0 top-0 z-[70] h-0.5 bg-ink motion-safe:animate-pulse print:hidden"
+			class="fixed inset-x-0 top-0 z-70 h-0.5 bg-ink motion-safe:animate-pulse print:hidden"
 			role="progressbar"
 			aria-label="Memuat halaman"
 		></div>

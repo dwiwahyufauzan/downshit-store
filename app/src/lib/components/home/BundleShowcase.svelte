@@ -31,7 +31,7 @@
 							href="/bundling/{b.slug}"
 							class="group grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] border border-ink bg-paper"
 						>
-							<div class="product-media !aspect-square sm:!aspect-[4/3] md:!aspect-square">
+							<div class="product-media aspect-square! sm:aspect-[4/3]! md:aspect-square!">
 								{#if b.imageUrl}
 									<img src={thumbOf(b.imageUrl)} alt={b.name} />
 								{:else}

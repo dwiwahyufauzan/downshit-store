@@ -109,7 +109,7 @@
 				<tbody>
 					{#if data.categories.length === 0}
 						<tr>
-							<td colspan="4" class="!py-10 text-center text-sm text-smoke">
+							<td colspan="4" class="py-10! text-center text-sm text-smoke">
 								Belum ada kategori. Silakan tambahkan melalui form di atas.
 							</td>
 						</tr>
@@ -125,7 +125,7 @@
 												name="name"
 												bind:value={editName}
 												aria-label="Nama kategori"
-												class="!py-2"
+												class="py-2!"
 												maxlength="100"
 												required
 											/>
@@ -139,7 +139,7 @@
 												placeholder="Deskripsi..."
 												aria-label="Deskripsi kategori"
 												maxlength="500"
-												class="!py-2"
+												class="py-2!"
 											/>
 											{#if form?.action === 'update' && form.id === cat.id && form.errors?.description}
 												<p class="field-error">{form.errors.description[0]}</p>

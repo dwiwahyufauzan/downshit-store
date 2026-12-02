@@ -81,7 +81,7 @@
 								{/if}
 								<p class="mt-auto text-[11px] leading-relaxed text-smoke">
 									{promoCondition(v)}
-									<span class="block font-semibold tracking-[0.1em] text-ink uppercase">
+									<span class="block font-semibold tracking-widest text-ink uppercase">
 										{promoExpiry(v.endsAt, new Date(clock))}
 									</span>
 								</p>
@@ -92,7 +92,7 @@
 							>
 								<span class="eyebrow">Kode</span>
 								<span
-									class="text-center font-mono text-[11px] font-semibold tracking-[0.1em] [overflow-wrap:anywhere] sm:text-xs"
+									class="text-center font-mono text-[11px] font-semibold tracking-widest [overflow-wrap:anywhere] sm:text-xs"
 								>
 									{v.code}
 								</span>

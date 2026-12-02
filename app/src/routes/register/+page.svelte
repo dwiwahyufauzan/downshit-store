@@ -31,11 +31,11 @@
 			loading="eager"
 		/>
 		<!-- Dark overlay gradient agar teks tetap tajam dan terbaca dengan jelas -->
-		<div class="absolute inset-0 bg-gradient-to-t from-ink/95 via-ink/75 to-ink/65"></div>
+		<div class="absolute inset-0 bg-linear-to-t from-ink/95 via-ink/75 to-ink/65"></div>
 
 		<!-- Konten di atas background -->
 		<div class="relative z-10 flex h-full flex-col justify-between">
-			<a href="/" class="eyebrow inline-flex items-center gap-2 !text-paper/80 hover:!text-paper">
+			<a href="/" class="eyebrow inline-flex items-center gap-2 text-paper/80! hover:text-paper!">
 				<ArrowLeft size={14} /> Kembali ke toko
 			</a>
 
@@ -50,7 +50,7 @@
 				</p>
 			</div>
 
-			<p class="eyebrow hidden !text-paper/60 lg:block">Official store &middot; Subang</p>
+			<p class="eyebrow hidden text-paper/60! lg:block">Official store &middot; Subang</p>
 		</div>
 	</div>
 

@@ -30,7 +30,7 @@
 
 <div class="staff-login relative flex min-h-screen items-center justify-center px-6 py-12">
 	<div class="relative z-10 w-full max-w-md">
-		<a href="/" class="eyebrow inline-flex items-center gap-2 hover:!text-ink">
+		<a href="/" class="eyebrow inline-flex items-center gap-2 hover:text-ink!">
 			<ArrowLeft size={14} /> Ke halaman toko
 		</a>
 
@@ -111,7 +111,7 @@
 				{#if dev}
 					<div class="border border-dashed border-line bg-mist/50 p-4">
 						<p class="eyebrow">Akun uji coba</p>
-						<p class="hint !mt-1">Password: Ganti-Password-123!</p>
+						<p class="hint mt-1!">Password: Ganti-Password-123!</p>
 						<div class="mt-3 grid grid-cols-2 gap-2">
 							{#each demoAccounts as acc (acc.email)}
 								<button type="button" class="btn btn-sm" onclick={() => fillDemo(acc.email)}>

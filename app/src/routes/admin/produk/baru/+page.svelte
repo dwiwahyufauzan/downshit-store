@@ -294,7 +294,7 @@
 										></button>
 										{#if idx === 0}
 											<div class="absolute top-1 left-1">
-												<span class="badge badge-ink !px-1 !py-0.5 !text-[9px] leading-tight">
+												<span class="badge badge-ink px-1! py-0.5! text-[9px]! leading-tight">
 													Utama
 												</span>
 											</div>
@@ -362,7 +362,7 @@
 						/>
 						<span>
 							<span class="block text-sm font-semibold">Izinkan masuk paket bundling</span>
-							<span class="hint !mt-0.5 block">
+							<span class="hint mt-0.5! block">
 								Produk dapat dipilih sebagai komponen paket bundling hemat.
 							</span>
 						</span>
@@ -377,7 +377,7 @@
 						/>
 						<span>
 							<span class="block text-sm font-semibold">Boleh memakai voucher</span>
-							<span class="hint !mt-0.5 block">
+							<span class="hint mt-0.5! block">
 								Matikan untuk produk eksklusif: harganya tidak ikut dipotong voucher apa pun. Paket
 								bundling selalu tidak berlaku voucher.
 							</span>
@@ -393,7 +393,7 @@
 						/>
 						<span>
 							<span class="block text-sm font-semibold">Tampilkan di katalog (aktif)</span>
-							<span class="hint !mt-0.5 block">
+							<span class="hint mt-0.5! block">
 								Jika tidak dicentang, produk disembunyikan dari etalase konsumen.
 							</span>
 						</span>

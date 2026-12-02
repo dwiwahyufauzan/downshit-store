@@ -138,7 +138,7 @@
 				{/if}
 			</div>
 			{#if data.savings > 0}
-				<p class="mt-2 text-xs font-semibold tracking-[0.1em] text-sale uppercase">
+				<p class="mt-2 text-xs font-semibold tracking-widest text-sale uppercase">
 					Hemat {formatRupiah(data.savings)}{savingsPct > 0 ? ` (${savingsPct}%)` : ''}
 				</p>
 			{/if}
@@ -216,7 +216,7 @@
 										bind:value={qty}
 										min="1"
 										max={maxQty}
-										class="!h-11 !w-14 [appearance:textfield] !border-0 !px-0 text-center font-semibold focus:!shadow-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+										class="h-11! w-14! [appearance:textfield] border-0! px-0! text-center font-semibold focus:shadow-none! [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 									/>
 									<button
 										type="button"

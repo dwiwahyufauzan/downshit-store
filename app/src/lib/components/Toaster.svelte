@@ -23,7 +23,7 @@
 
 <!-- Wilayah live: pembaca layar membacakan toast baru tanpa memindahkan fokus -->
 <div
-	class="pointer-events-none fixed inset-x-4 top-20 z-[60] flex flex-col items-center gap-2 sm:inset-x-auto sm:right-6 sm:items-end print:hidden"
+	class="pointer-events-none fixed inset-x-4 top-20 z-60 flex flex-col items-center gap-2 sm:inset-x-auto sm:right-6 sm:items-end print:hidden"
 	aria-live="polite"
 	aria-atomic="false"
 >

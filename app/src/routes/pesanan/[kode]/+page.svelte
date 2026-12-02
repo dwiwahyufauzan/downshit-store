@@ -259,7 +259,7 @@
 			{#if o.status === 'menunggu_pembayaran'}
 				<section class="border border-ink p-5 sm:p-6">
 					<p class="eyebrow">Langkah berikutnya</p>
-					<h2 class="section-title mt-2 !text-xl sm:!text-2xl">Pembayaran</h2>
+					<h2 class="section-title mt-2 text-xl! sm:text-2xl!">Pembayaran</h2>
 					<p class="mt-3 text-sm text-smoke">
 						Total yang harus dibayar <strong class="text-ink">{formatRupiah(o.total)}</strong>
 						(sudah termasuk ongkos kirim).
@@ -267,7 +267,7 @@
 
 					{#if o.expiresAt}
 						<p
-							class="mt-4 inline-flex items-center gap-2 border px-3 py-2 text-xs font-bold tracking-[0.1em] uppercase {isOverdue
+							class="mt-4 inline-flex items-center gap-2 border px-3 py-2 text-xs font-bold tracking-widest uppercase {isOverdue
 								? 'border-danger bg-danger-bg text-danger'
 								: 'border-warn bg-warn-bg text-warn'}"
 						>
@@ -410,7 +410,7 @@
 							class="mt-6 border border-dashed border-ink bg-mist/50 p-5"
 						>
 							<label for="proofImage" class="label">Unggah bukti transfer</label>
-							<p class="hint !mt-0 mb-3">
+							<p class="hint mt-0! mb-3">
 								Format JPG, PNG, atau WEBP. Maksimal {data.maxUploadMb} MB.
 							</p>
 							<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -437,7 +437,7 @@
 			{:else if o.status === 'menunggu_konfirmasi'}
 				<section class="border border-ink p-5 sm:p-6">
 					<p class="eyebrow">Sedang berjalan</p>
-					<h2 class="section-title mt-2 !text-xl sm:!text-2xl">Bukti sedang diverifikasi</h2>
+					<h2 class="section-title mt-2 text-xl! sm:text-2xl!">Bukti sedang diverifikasi</h2>
 					<p class="mt-3 text-sm text-smoke">
 						Admin sedang mencocokkan mutasi transfermu. Pesanan segera diproses setelah
 						diverifikasi.
@@ -456,7 +456,7 @@
 			{:else if o.status === 'diproses'}
 				<section class="border border-ink p-5 sm:p-6">
 					<p class="eyebrow">Sedang berjalan</p>
-					<h2 class="section-title mt-2 !text-xl sm:!text-2xl">Pesanan dikemas</h2>
+					<h2 class="section-title mt-2 text-xl! sm:text-2xl!">Pesanan dikemas</h2>
 					<p class="mt-3 text-sm text-smoke">
 						Pembayaran sudah dikonfirmasi. Tim kami sedang memeriksa dan mengemas pesananmu.
 					</p>
@@ -464,7 +464,7 @@
 			{:else if o.status === 'dikirim'}
 				<section class="border border-ink p-5 sm:p-6">
 					<p class="eyebrow">Sedang berjalan</p>
-					<h2 class="section-title mt-2 !text-xl sm:!text-2xl">Paket dalam pengiriman</h2>
+					<h2 class="section-title mt-2 text-xl! sm:text-2xl!">Paket dalam pengiriman</h2>
 					<p class="mt-3 text-sm text-smoke">
 						Pesananmu sudah diserahkan ke kurir. Setelah paket sampai, konfirmasi lewat tombol
 						"Pesanan sudah diterima".

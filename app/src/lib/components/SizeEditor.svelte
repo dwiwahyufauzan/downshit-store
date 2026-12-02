@@ -105,7 +105,7 @@
 			{#each sortedExisting as s (s.label)}
 				{@const gone = removed.includes(s.label)}
 				<li class="flex items-center gap-3 px-3 py-2.5 {gone ? 'opacity-50' : ''}">
-					<span class="tag !text-xs !font-bold {gone ? 'line-through' : ''}">{s.label}</span>
+					<span class="tag text-xs! font-bold! {gone ? 'line-through' : ''}">{s.label}</span>
 					<span
 						class="flex-1 text-xs tabular-nums {s.stock === 0
 							? 'text-danger'
@@ -143,7 +143,7 @@
 			<ul class="divide-y divide-line border border-line">
 				{#each rows as r, i (r.label)}
 					<li class="flex items-center gap-3 px-3 py-2">
-						<span class="tag !text-xs !font-bold">{r.label}</span>
+						<span class="tag text-xs! font-bold!">{r.label}</span>
 						<label class="flex flex-1 items-center gap-2 text-xs text-smoke">
 							<span class="sr-only">Stok awal ukuran {r.label}</span>
 							<input
@@ -153,7 +153,7 @@
 								step="1"
 								bind:value={r.stock}
 								aria-label="Stok awal ukuran {r.label}"
-								class="field-sm !w-24 tabular-nums"
+								class="field-sm w-24! tabular-nums"
 							/>
 							pcs
 						</label>
@@ -188,7 +188,7 @@
 				maxlength="12"
 				placeholder="Ukuran sendiri, mis. 38"
 				aria-label="Ukuran sendiri"
-				class="field-sm !w-48"
+				class="field-sm w-48!"
 				onkeydown={(e) => {
 					if (e.key === 'Enter') addCustom(e);
 				}}

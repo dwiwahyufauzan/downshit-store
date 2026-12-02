@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
 		preview: {
 			allowedHosts: true
 		},
+		build: {
+			// hls.js (±580 kB) sudah dipisah jadi chunk sendiri yang dimuat hanya saat video HLS diputar (lihat actions/hls.ts)
+			chunkSizeWarningLimit: 700
+		},
 		plugins: [
 			tailwindcss(),
 			sveltekit({

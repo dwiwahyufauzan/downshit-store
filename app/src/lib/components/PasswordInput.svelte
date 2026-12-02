@@ -16,7 +16,7 @@
 </script>
 
 <div class="relative">
-	<input {...rest} bind:value type={shown ? 'text' : 'password'} class="{klass} !pr-12" />
+	<input {...rest} bind:value type={shown ? 'text' : 'password'} class="{klass} pr-12!" />
 	<button
 		type="button"
 		onclick={() => (shown = !shown)}

@@ -230,7 +230,7 @@
 							/>
 							<span>
 								Simpan alamat &amp; nomor HP ini sebagai default di profil
-								<span class="hint !mt-0 block">
+								<span class="hint mt-0! block">
 									{data.defaultAddress
 										? 'Akan menggantikan alamat default yang tersimpan sekarang.'
 										: 'Jadi pilihan "alamat default" di checkout berikutnya.'}
@@ -324,7 +324,7 @@
 			<ul class="mt-5 max-h-72 divide-y divide-line overflow-y-auto border-y border-line">
 				{#each data.items as item (item.id)}
 					<li class="flex items-center gap-3 py-3">
-						<div class="product-media !aspect-square w-12 shrink-0 [&_img]:!object-contain">
+						<div class="product-media aspect-square! w-12 shrink-0 [&_img]:object-contain!">
 							{#if item.image}
 								<img src={thumbOf(item.image)} alt="" />
 							{/if}

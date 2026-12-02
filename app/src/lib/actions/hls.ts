@@ -1,4 +1,4 @@
-import Hls from 'hls.js';
+import type Hls from 'hls.js';
 
 /**
  * Svelte Action untuk memutar video HLS (.m3u8) maupun format native (.mp4/.webm)
@@ -11,6 +11,8 @@ export function hlsVideo(node: HTMLVideoElement, src: string) {
 	node.controls = false;
 	node.disablePictureInPicture = true;
 	let hls: Hls | null = null;
+	// penanda pemuatan hls.js yang masih berjalan: dibatalkan bila sumber berganti / node dilepas
+	let loadId = 0;
 
 	const play = () => {
 		const p = node.play();
@@ -33,25 +35,29 @@ export function hlsVideo(node: HTMLVideoElement, src: string) {
 	window.addEventListener('pointerdown', resume, { once: true, passive: true });
 	window.addEventListener('scroll', resume, { once: true, passive: true });
 
-	if (node.canPlayType('application/vnd.apple.mpegurl')) {
-		// Safari macOS & iOS native HLS
-		node.src = src;
-		play();
-	} else if (Hls.isSupported() && src.includes('.m3u8')) {
+	// hls.js (±600 kB) dimuat hanya bila browser butuh: bukan HLS native dan sumbernya .m3u8
+	const attach = async () => {
+		const id = ++loadId;
+		if (node.canPlayType('application/vnd.apple.mpegurl') || !src.includes('.m3u8')) {
+			// Safari macOS & iOS native HLS, atau berkas biasa (.mp4/.webm)
+			node.src = src;
+			play();
+			return;
+		}
+		const { default: HlsLib } = await import('hls.js');
+		if (id !== loadId) return;
+		if (!HlsLib.isSupported()) {
+			node.src = src;
+			play();
+			return;
+		}
 		// Chrome, Firefox, Edge, Android HLS
-		hls = new Hls({
-			enableWorker: true,
-			lowLatencyMode: true
-		});
+		hls = new HlsLib({ enableWorker: true, lowLatencyMode: true });
 		hls.loadSource(src);
 		hls.attachMedia(node);
-		hls.on(Hls.Events.MANIFEST_PARSED, () => {
-			play();
-		});
-	} else {
-		node.src = src;
-		play();
-	}
+		hls.on(HlsLib.Events.MANIFEST_PARSED, play);
+	};
+	void attach();
 
 	return {
 		update(newSrc: string) {
@@ -61,25 +67,10 @@ export function hlsVideo(node: HTMLVideoElement, src: string) {
 				hls.destroy();
 				hls = null;
 			}
-			if (node.canPlayType('application/vnd.apple.mpegurl')) {
-				node.src = src;
-				play();
-			} else if (Hls.isSupported() && src.includes('.m3u8')) {
-				hls = new Hls({
-					enableWorker: true,
-					lowLatencyMode: true
-				});
-				hls.loadSource(src);
-				hls.attachMedia(node);
-				hls.on(Hls.Events.MANIFEST_PARSED, () => {
-					play();
-				});
-			} else {
-				node.src = src;
-				play();
-			}
+			void attach();
 		},
 		destroy() {
+			loadId++;
 			node.removeEventListener('canplay', resume);
 			node.removeEventListener('pause', resume);
 			document.removeEventListener('visibilitychange', onVisible);

@@ -115,7 +115,7 @@
 	<div class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-14">
 		<!-- Gallery Media -->
 		<div class="space-y-3">
-			<div class="product-media group relative !aspect-square overflow-hidden">
+			<div class="product-media group relative aspect-square! overflow-hidden">
 				{#if activeImage}
 					<img
 						src={activeImage}
@@ -335,7 +335,7 @@
 										bind:value={qty}
 										min="1"
 										max={maxQty}
-										class="!h-11 !w-14 [appearance:textfield] !border-0 !px-0 text-center font-semibold focus:!shadow-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+										class="h-11! w-14! [appearance:textfield] border-0! px-0! text-center font-semibold focus:shadow-none! [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
 									/>
 									<button
 										type="button"

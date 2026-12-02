@@ -123,7 +123,7 @@
 							<span class="text-paper/30" aria-hidden="true">/</span>
 							<button
 								type="button"
-								class="group inline-flex items-center gap-1.5 underline decoration-paper/35 underline-offset-[5px] transition-colors hover:decoration-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-paper"
+								class="group inline-flex items-center gap-1.5 underline decoration-paper/35 underline-offset-5 transition-colors hover:decoration-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-paper"
 								onclick={() => copy(current.code)}
 								aria-label="Salin kode {current.code}"
 							>

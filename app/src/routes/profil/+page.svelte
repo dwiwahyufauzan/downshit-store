@@ -49,11 +49,11 @@
 	<div class="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-2 lg:items-start">
 		<!-- Ubah password (diutamakan di atas bila wajib) -->
 		<section
-			class="panel {mustChange && !form?.passwordSuccess ? 'order-first !border-ink' : ''}"
+			class="panel {mustChange && !form?.passwordSuccess ? 'order-first border-ink!' : ''}"
 			id="ubah-password"
 		>
 			<h2 class="panel-title">Ubah password</h2>
-			<p class="hint !mt-1">Gunakan kombinasi huruf dan angka.</p>
+			<p class="hint mt-1!">Gunakan kombinasi huruf dan angka.</p>
 
 			{#if form?.passwordSuccess}
 				<div class="mt-5"><Alert type="success" message="Password berhasil diubah!" /></div>
@@ -128,7 +128,7 @@
 		<!-- Data profil -->
 		<section class="panel">
 			<h2 class="panel-title">Data profil</h2>
-			<p class="hint !mt-1">Terdaftar sejak {tanggal(data.profile.createdAt)}</p>
+			<p class="hint mt-1!">Terdaftar sejak {tanggal(data.profile.createdAt)}</p>
 
 			{#if form?.profileSuccess}
 				<div class="mt-5"><Alert type="success" message="Profil berhasil diperbarui!" /></div>
@@ -191,7 +191,7 @@
 
 				<fieldset class="space-y-4">
 					<legend class="label">Alamat pengiriman default</legend>
-					<p class="hint !mt-0">
+					<p class="hint mt-0!">
 						Dipakai otomatis di checkout. Kosongkan semua kolom untuk menghapus alamat default.
 					</p>
 					<AddressFields

@@ -50,7 +50,7 @@
 
 <a {href} class="group block">
 	<!-- Kotak persegi + object-contain: foto produk ditampilkan utuh (tidak terpotong), berapa pun rasionya -->
-	<div class="product-media !aspect-square !bg-transparent [&_img]:!object-contain">
+	<div class="product-media aspect-square! bg-transparent! [&_img]:object-contain!">
 		{#if imageUrl}
 			<img
 				src={thumbOf(imageUrl)}

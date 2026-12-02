@@ -65,7 +65,7 @@
 				class="group flex flex-col border border-ink {categories.length ? '' : 'lg:col-span-2'}"
 			>
 				<div
-					class="product-media relative !aspect-[4/3] overflow-hidden bg-paper lg:!aspect-auto lg:min-h-[20rem] lg:flex-1 [&_img]:object-cover lg:[&_img]:absolute lg:[&_img]:inset-0 [&_video]:object-cover lg:[&_video]:absolute lg:[&_video]:inset-0"
+					class="product-media relative aspect-[4/3]! overflow-hidden bg-paper lg:aspect-auto! lg:min-h-[20rem] lg:flex-1 [&_img]:object-cover lg:[&_img]:absolute lg:[&_img]:inset-0 [&_video]:object-cover lg:[&_video]:absolute lg:[&_video]:inset-0"
 				>
 					{#if isVideo(featuredMedia) && !featuredVideoFailed && !reduceMotion}
 						<!-- Video latar belakang produk sorotan (mendukung HLS .m3u8 / mp4) -->
@@ -131,7 +131,7 @@
 								></video>
 								<!-- Overlay gradasi gelap agar teks terbaca tajam & jelas -->
 								<div
-									class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/25 transition-colors duration-300 group-hover:from-black/90 group-hover:via-black/55"
+									class="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 to-black/25 transition-colors duration-300 group-hover:from-black/90 group-hover:via-black/55"
 								></div>
 							{:else if bgImage}
 								<!-- Background gambar kategori dari link -->
@@ -143,7 +143,7 @@
 								/>
 								<!-- Overlay gradasi gelap agar teks terbaca tajam & jelas -->
 								<div
-									class="absolute inset-0 bg-gradient-to-t from-black/85 via-black/45 to-black/25 transition-colors duration-300 group-hover:from-black/90 group-hover:via-black/55"
+									class="absolute inset-0 bg-linear-to-t from-black/85 via-black/45 to-black/25 transition-colors duration-300 group-hover:from-black/90 group-hover:via-black/55"
 								></div>
 							{/if}
 

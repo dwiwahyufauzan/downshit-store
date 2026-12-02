@@ -92,7 +92,7 @@
 							href={soc.href}
 							target="_blank"
 							rel="noopener noreferrer"
-							class="contact-tile group !gap-8"
+							class="contact-tile group gap-8!"
 							aria-label={soc.label}
 						>
 							<span class="flex items-start justify-between gap-2">

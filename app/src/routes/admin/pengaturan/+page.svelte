@@ -169,7 +169,7 @@
 						<input type="checkbox" name={field} class="mt-0.5" checked={!!s[field]} />
 						<span>
 							<span class="font-semibold">{PAYMENT_METHODS[m].label}</span>
-							<span class="hint !mt-0 block">{PAYMENT_METHODS[m].hint}</span>
+							<span class="hint mt-0! block">{PAYMENT_METHODS[m].hint}</span>
 						</span>
 					</label>
 				{/each}

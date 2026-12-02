@@ -196,7 +196,7 @@
 					<tbody>
 						{#if data.products.length === 0}
 							<tr>
-								<td colspan="7" class="!py-12 text-center text-sm text-smoke">
+								<td colspan="7" class="py-12! text-center text-sm text-smoke">
 									Tidak ada produk yang cocok dengan pencarian/filter. Coba ubah atau reset filter.
 								</td>
 							</tr>
@@ -234,10 +234,10 @@
 											<div class="mt-1.5 flex max-w-56 flex-wrap gap-1">
 												{#each prod.sizes as sz (sz.label)}
 													<span
-														class="tag !px-1.5 !py-0.5 tabular-nums {sz.stock === 0
-															? '!text-danger'
+														class="tag px-1.5! py-0.5! tabular-nums {sz.stock === 0
+															? 'text-danger!'
 															: sz.stock <= data.lowStock
-																? '!text-warn'
+																? 'text-warn!'
 																: ''}"
 														title="Ukuran {sz.label}: stok {sz.stock}"
 													>

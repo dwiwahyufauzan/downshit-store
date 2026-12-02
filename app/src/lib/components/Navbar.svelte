@@ -178,7 +178,7 @@
 					title="Pengaturan profil"
 				>
 					<User size={16} />
-					<span class="max-w-[140px] truncate">{user.name}</span>
+					<span class="max-w-35 truncate">{user.name}</span>
 				</a>
 				<form method="POST" action="/staff/logout">
 					<button
@@ -285,7 +285,7 @@
 			<!-- Bayangan tipis di atas foto hero agar menu putih tetap terbaca di atas langit/foto terang -->
 			<div
 				aria-hidden="true"
-				class="pointer-events-none absolute inset-x-0 top-0 -bottom-10 bg-gradient-to-b from-black/55 to-transparent transition-opacity duration-300 {isTransparent
+				class="pointer-events-none absolute inset-x-0 top-0 -bottom-10 bg-linear-to-b from-black/55 to-transparent transition-opacity duration-300 {isTransparent
 					? 'opacity-100'
 					: 'opacity-0'}"
 			></div>
@@ -307,7 +307,7 @@
 						{#each shopLinks as l (l.href)}
 							<a
 								href={l.href}
-								class="text-[12px] font-semibold tracking-[0.16em] uppercase underline-offset-[10px] hover:underline {isTransparent
+								class="text-[12px] font-semibold tracking-[0.16em] uppercase underline-offset-10 hover:underline {isTransparent
 									? 'text-white/90 hover:text-white'
 									: 'text-ink/90 hover:text-ink'} {isActive(l.href) ? 'underline' : ''}"
 							>
@@ -317,7 +317,7 @@
 						{#if user?.role === 'konsumen'}
 							<a
 								href="/pesanan"
-								class="text-[12px] font-semibold tracking-[0.16em] uppercase underline-offset-[10px] hover:underline {isTransparent
+								class="text-[12px] font-semibold tracking-[0.16em] uppercase underline-offset-10 hover:underline {isTransparent
 									? 'text-white/90 hover:text-white'
 									: 'text-ink/90 hover:text-ink'} {isActive('/pesanan') ? 'underline' : ''}"
 							>
@@ -475,7 +475,7 @@
 							type="search"
 							bind:value={q}
 							placeholder="Cari kaos, hoodie, celana…"
-							class="!border-0 bg-transparent !p-0 text-ink !shadow-none placeholder:text-smoke"
+							class="border-0! bg-transparent p-0! text-ink shadow-none! placeholder:text-smoke"
 							aria-label="Kata kunci"
 							autofocus
 						/>

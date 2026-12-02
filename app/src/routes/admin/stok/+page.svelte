@@ -270,7 +270,7 @@
 					<tbody>
 						{#if data.overview.products.length === 0}
 							<tr>
-								<td colspan="7" class="!py-10 text-center text-sm text-smoke">
+								<td colspan="7" class="py-10! text-center text-sm text-smoke">
 									{hasFilter
 										? 'Tidak ada produk yang cocok dengan pencarian/filter.'
 										: 'Belum ada produk.'}
@@ -348,7 +348,7 @@
 					<tbody>
 						{#if data.overview.bundles.length === 0}
 							<tr>
-								<td colspan="5" class="!py-10 text-center text-sm text-smoke">
+								<td colspan="5" class="py-10! text-center text-sm text-smoke">
 									Belum ada paket bundling.
 								</td>
 							</tr>
@@ -511,7 +511,7 @@
 			aria-modal="true"
 			aria-labelledby="opname-title"
 		>
-			<div class="panel w-full max-w-xl !border-ink">
+			<div class="panel w-full max-w-xl border-ink!">
 				<div class="flex items-start justify-between gap-3 border-b border-line pb-3">
 					<div>
 						<h2 id="opname-title" class="panel-title">Stock Opname: {adjustingItem.name}</h2>

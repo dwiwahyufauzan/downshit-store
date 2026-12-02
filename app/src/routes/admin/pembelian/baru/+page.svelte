@@ -137,7 +137,7 @@
 						<legend class="label">Status barang</legend>
 						<div class="flex flex-wrap gap-2">
 							<label
-								class="chip !shrink cursor-pointer !leading-snug !whitespace-normal"
+								class="chip shrink! cursor-pointer leading-snug! whitespace-normal!"
 								class:chip-on={status === 'diterima'}
 							>
 								<input
@@ -150,7 +150,7 @@
 								Sudah diterima (stok langsung bertambah)
 							</label>
 							<label
-								class="chip !shrink cursor-pointer !leading-snug !whitespace-normal"
+								class="chip shrink! cursor-pointer leading-snug! whitespace-normal!"
 								class:chip-on={status === 'dipesan'}
 							>
 								<input

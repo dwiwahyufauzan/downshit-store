@@ -120,7 +120,7 @@
 					bind:value={q}
 					placeholder="Cari nama produk atau kategori"
 					aria-label="Cari produk"
-					class="!border-0 !p-0 !shadow-none"
+					class="border-0! p-0! shadow-none!"
 					data-testid="promo-picker-search"
 				/>
 				{#if shown.length > 0}
@@ -146,7 +146,7 @@
 								class="flex flex-col border p-2 {on ? 'border-ink bg-mist/60' : 'border-line'}"
 								data-testid="promo-picker-card"
 							>
-								<div class="product-media !aspect-square !bg-transparent [&_img]:!object-contain">
+								<div class="product-media aspect-square! bg-transparent! [&_img]:object-contain!">
 									{#if p.imageUrl}
 										<img src={thumbOf(p.imageUrl)} alt="" loading="lazy" />
 									{:else}
@@ -200,7 +200,7 @@
 				{@const promo = promoOf(p)}
 				<li class="flex items-center gap-3 border border-line p-2">
 					<div
-						class="product-media !aspect-square w-12 shrink-0 !bg-transparent [&_img]:!object-contain"
+						class="product-media aspect-square! w-12 shrink-0 bg-transparent! [&_img]:object-contain!"
 					>
 						{#if p.imageUrl}<img src={thumbOf(p.imageUrl)} alt="" />{/if}
 					</div>

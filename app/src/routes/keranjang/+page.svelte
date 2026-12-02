@@ -114,7 +114,7 @@
 
 							<a
 								href={item.isProduct ? `/produk/${item.slug}` : `/bundling/${item.slug}`}
-								class="product-media block !aspect-square w-24 shrink-0 sm:w-32 [&_img]:!object-contain"
+								class="product-media block aspect-square! w-24 shrink-0 sm:w-32 [&_img]:object-contain!"
 								tabindex="-1"
 								aria-hidden="true"
 							>
