@@ -88,7 +88,13 @@ export const load = async ({ locals }) => {
 		.innerJoin(products, eq(products.id, productPromos.productId))
 		.leftJoin(categories, eq(categories.id, products.categoryId))
 		.where(
-			and(eq(productPromos.isActive, true), eq(products.isActive, true), isNull(products.deletedAt))
+			and(
+				eq(productPromos.isActive, true),
+				// promo yang sudah lewat tidak ikut memakai jatah 24 baris (yang belum mulai disaring attachPromos)
+				or(isNull(productPromos.endsAt), gt(productPromos.endsAt, new Date().toISOString())),
+				eq(products.isActive, true),
+				isNull(products.deletedAt)
+			)
 		)
 		.orderBy(desc(productPromos.id))
 		.limit(24);
