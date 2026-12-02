@@ -84,8 +84,11 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- Galeri model -->
-<section class="container-shop mt-10 sm:mt-14">
-	<div class="grid grid-cols-6 gap-3 sm:gap-4 md:grid-cols-12">
+<section
+	class="mt-10 rounded-[2rem] bg-red-700 py-10 sm:mt-14 sm:rounded-[3rem] sm:py-14"
+	aria-label="Galeri model"
+>
+	<div class="container-shop grid grid-cols-6 gap-3 sm:gap-4 md:grid-cols-12">
 		{#each album as photo, i (photo.src)}
 			<button
 				type="button"

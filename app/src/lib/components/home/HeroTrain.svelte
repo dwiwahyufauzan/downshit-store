@@ -82,8 +82,8 @@
 	];
 
 	/* ---------- Hero Train (Gerbong Kereta) ---------- */
-	/** Kecepatan putaran kereta hero (dalam detik). 63 detik untuk 9 gerbong = sangat halus, tenang, & konsisten */
-	const TRAIN_SPEED_SECONDS = 63;
+	/** Kecepatan putaran kereta hero (dalam detik). 90 detik untuk 9 gerbong = sangat halus, tenang, & konsisten */
+	const TRAIN_SPEED_SECONDS = 90;
 </script>
 
 <!-- Hero: Gerbong Kereta Berjalan Halus (Continuous Train Conveyor) -->
@@ -95,7 +95,7 @@
 
 	<!-- Lintasan Gerbong Kereta: Dua rangkaian identik untuk perulangan mulus tanpa jeda (100% infinite loop) -->
 	<div
-		class="hero-train-track flex h-[min(88svh,780px)] min-h-[460px] w-max select-none"
+		class="hero-train-track flex h-[min(110svh,1140px)] min-h-[600px] w-max select-none"
 		style:animation-duration="{TRAIN_SPEED_SECONDS}s"
 	>
 		{#each [0, 1] as repeat (repeat)}
@@ -105,7 +105,7 @@
 			>
 				{#each HERO_TRAIN_SLIDES as s, i (i)}
 					<div
-						class="train-car group/car relative flex h-full w-[80vw] shrink-0 overflow-hidden border-r border-paper/15 bg-ink sm:w-[55vw] md:w-[45vw] lg:w-[35vw] xl:w-[30vw]"
+						class="train-car group/car relative flex h-full w-[91vw] shrink-0 overflow-hidden border-r border-paper/15 bg-ink sm:w-[74vw] md:w-[62vw] lg:w-[50vw] xl:w-[43vw]"
 					>
 						<!-- Foto gerbong bersih tanpa keterangan teks -->
 						<img

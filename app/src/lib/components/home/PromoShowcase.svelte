@@ -54,13 +54,13 @@
 				<!-- Kupon voucher: kiri isi promo, kanan potongan kode (bergaris putus-putus) -->
 				<ul
 					use:reveal
-					class="grid gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3"
+					class="grid gap-4 md:grid-cols-2 xl:grid-cols-3"
 					data-testid="promo-showcase"
 				>
 					{#each live as v (v.code)}
 						{@const scarce = promoScarcity(v.remaining)}
 						<li
-							class="ticket relative grid grid-cols-[minmax(0,1fr)_7.5rem] bg-paper text-ink transition-transform duration-300 hover:-translate-y-1 sm:grid-cols-[minmax(0,1fr)_9rem]"
+							class="ticket grid bg-paper text-ink transition-transform duration-300 hover:-translate-y-1"
 						>
 							<div class="flex min-w-0 flex-col gap-3 p-4 sm:p-5">
 								<p
@@ -91,7 +91,9 @@
 								class="relative flex flex-col items-center justify-center gap-3 border-l border-dashed border-ink/40 p-3"
 							>
 								<span class="eyebrow">Kode</span>
-								<span class="font-mono text-sm font-semibold tracking-[0.18em] break-all">
+								<span
+									class="text-center font-mono text-[11px] font-semibold tracking-[0.1em] [overflow-wrap:anywhere] sm:text-xs"
+								>
 									{v.code}
 								</span>
 								<button
@@ -152,28 +154,42 @@
 {/if}
 
 <style>
-	/* Lekukan kupon di sambungan isi/kode: lingkaran berwarna latar section */
-	.ticket::before,
-	.ticket::after {
-		content: '';
-		position: absolute;
-		right: 7.5rem;
-		width: 1rem;
-		height: 1rem;
-		border-radius: 9999px;
-		background: var(--color-sale);
-		transform: translateX(50%);
-	}
-	.ticket::before {
-		top: -0.5rem;
-	}
-	.ticket::after {
-		bottom: -0.5rem;
+	/* Kupon: lekukan di sambungan isi/kode dipotong dari kertas (mask), jadi latar section tembus apa adanya
+	   dan tidak ada lingkaran tambahan yang bisa menumpuk dengan kupon di atas/bawahnya. */
+	.ticket {
+		--stub: 7.5rem;
+		--notch: 0.375rem;
+		grid-template-columns: minmax(0, 1fr) var(--stub);
+		-webkit-mask:
+			radial-gradient(
+					circle at calc(100% - var(--stub)) 0,
+					#0000 var(--notch),
+					#000 calc(var(--notch) + 0.5px)
+				)
+				top / 100% 51% no-repeat,
+			radial-gradient(
+					circle at calc(100% - var(--stub)) 100%,
+					#0000 var(--notch),
+					#000 calc(var(--notch) + 0.5px)
+				)
+				bottom / 100% 51% no-repeat;
+		mask:
+			radial-gradient(
+					circle at calc(100% - var(--stub)) 0,
+					#0000 var(--notch),
+					#000 calc(var(--notch) + 0.5px)
+				)
+				top / 100% 51% no-repeat,
+			radial-gradient(
+					circle at calc(100% - var(--stub)) 100%,
+					#0000 var(--notch),
+					#000 calc(var(--notch) + 0.5px)
+				)
+				bottom / 100% 51% no-repeat;
 	}
 	@media (min-width: 640px) {
-		.ticket::before,
-		.ticket::after {
-			right: 9rem;
+		.ticket {
+			--stub: 9rem;
 		}
 	}
 </style>
