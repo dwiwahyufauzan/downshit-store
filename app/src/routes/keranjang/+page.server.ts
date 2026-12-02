@@ -10,6 +10,9 @@ import {
 	updateCartItemQuantity
 } from '#lib/server/cart';
 import { getSettings } from '#lib/server/settings';
+import { db } from '#lib/server/db';
+import { planVouchers } from '#lib/server/vouchers';
+import { promoHeadline } from '#lib/utils/promo';
 import { shippingApiEnabled } from '#lib/server/shipping';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -42,15 +45,36 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const selectedCount = cart.items.filter((item) => item.isSelected).length;
 	const shippingCost = settings.shippingCost ?? 0;
 
+	// Voucher yang akan dipasang otomatis di checkout (pratinjau; final dihitung ulang saat pesanan dibuat)
+	const plan =
+		cart.selectedUnits > 0
+			? planVouchers(db, locals.user.id, {
+					eligibleSubtotal: cart.voucherSubtotal,
+					cartSubtotal: cart.subtotal,
+					shippingCost: shippingApiEnabled(settings) ? 0 : shippingCost
+				})
+			: null;
+	const preview = (a: NonNullable<typeof plan>['items']) =>
+		a ? { code: a.voucher.code, title: promoHeadline(a.voucher), discount: a.discount } : null;
+	const voucherPreview = {
+		items: preview(plan?.items ?? null),
+		shipping: preview(plan?.shipping ?? null)
+	};
+
 	return {
 		cart,
 		settings,
+		voucherPreview,
 		hasProblem,
 		hasSelectedProblem,
 		shippingApi: shippingApiEnabled(settings),
 		selectedCount,
 		shippingCost,
-		estimatedTotal: cart.subtotal + (cart.selectedUnits > 0 ? shippingCost : 0)
+		estimatedTotal:
+			cart.subtotal +
+			(cart.selectedUnits > 0 ? shippingCost : 0) -
+			(voucherPreview.items?.discount ?? 0) -
+			(voucherPreview.shipping?.discount ?? 0)
 	};
 };
 

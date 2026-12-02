@@ -8,7 +8,8 @@ import { cancelTransaction } from './midtrans';
 import { enabledMethods, reconcileGatewayPayments } from './gateway-payments';
 import { getSettings } from './settings';
 import { logActivity } from './activity';
-import { notifyOrder } from './notifications';
+import { notifyOrder, notifyVoucherGranted } from './notifications';
+import { grantMilestoneVouchers, orderSpend } from './personal-vouchers';
 import { notifyRestocked } from './stock-alerts';
 import { PAYMENT_NOTE_GATEWAY_REPLACED } from '#lib/constants';
 
@@ -261,6 +262,22 @@ export async function completeOrder(code: string, actor: Actor) {
 		);
 		// ajak pelanggan memberi ulasan, baik diselesaikan sendiri maupun otomatis oleh sistem
 		afterCommit(tx, () => notifyOrder(o.id, 'selesai'));
+
+		// Hadiah pencapaian: total belanja (nilai produk setelah diskon, tanpa ongkir) pada pesanan selesai melewati
+		// ambang aturan voucher pribadi. Kegagalan di sini tidak boleh membatalkan penyelesaian pesanan.
+		try {
+			const granted = grantMilestoneVouchers(tx, o.userId, orderSpend(o));
+			if (granted.length > 0) {
+				afterCommit(tx, () =>
+					notifyVoucherGranted(
+						o.userId,
+						granted.map((g) => g.id)
+					)
+				);
+			}
+		} catch (e) {
+			console.error('[order] gagal menerbitkan voucher pencapaian', o.code, e);
+		}
 	});
 }
 

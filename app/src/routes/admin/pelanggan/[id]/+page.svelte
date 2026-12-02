@@ -109,7 +109,13 @@
 	<section class="space-y-3">
 		<h2 class="panel-title">Riwayat Pesanan ({orders.length} Transaksi)</h2>
 
-		<div class="table-wrap">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			tabindex="0"
+			role="region"
+			aria-label="Tabel data (geser untuk melihat kolom lain)"
+			class="table-wrap"
+		>
 			<table class="data-table">
 				<thead>
 					<tr>

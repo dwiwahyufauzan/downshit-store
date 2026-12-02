@@ -17,6 +17,18 @@
 <div>
 	<PageHeader title="Dashboard" />
 
+	{#if data.noWelcomeRule}
+		<div class="mt-4" data-testid="no-welcome-rule">
+			<Alert
+				type="info"
+				message="Belum ada aturan voucher selamat datang yang aktif, jadi pengguna baru tidak mendapat voucher untuk diklaim."
+			/>
+			<a href="/admin/voucher-pribadi" class="mt-2 inline-block text-sm font-bold underline"
+				>Atur voucher pribadi</a
+			>
+		</div>
+	{/if}
+
 	{#if data.bankMissing}
 		<div class="mt-4">
 			<Alert

@@ -37,7 +37,9 @@ export async function salesSummary(from: Date, to: Date, status: StatusFilter = 
 	const [r] = await db
 		.select({
 			revenue: sql<number>`COALESCE(SUM(${orders.subtotal} - ${orders.discount}), 0)`,
-			shipping: sql<number>`COALESCE(SUM(${orders.shippingCost}), 0)`,
+			// ongkir yang ditagihkan ke pelanggan (setelah voucher ongkir); subsidi dicatat terpisah
+			shipping: sql<number>`COALESCE(SUM(${orders.shippingCost} - ${orders.shippingDiscount}), 0)`,
+			shippingDiscount: sql<number>`COALESCE(SUM(${orders.shippingDiscount}), 0)`,
 			gross: sql<number>`COALESCE(SUM(${orders.total}), 0)`,
 			orders: sql<number>`COUNT(*)`
 		})
@@ -50,6 +52,7 @@ export async function salesSummary(from: Date, to: Date, status: StatusFilter = 
 	return {
 		revenue,
 		shipping: n(r?.shipping),
+		shippingDiscount: n(r?.shippingDiscount),
 		gross: n(r?.gross),
 		orders: count_,
 		avg: count_ ? Math.round(revenue / count_) : 0
@@ -186,7 +189,8 @@ export async function salesList(
 			status: orders.status,
 			subtotal: orders.subtotal,
 			discount: orders.discount,
-			shipping: orders.shippingCost,
+			shipping: sql<number>`${orders.shippingCost} - ${orders.shippingDiscount}`,
+			shippingDiscount: orders.shippingDiscount,
 			total: orders.total
 		})
 		.from(orders)

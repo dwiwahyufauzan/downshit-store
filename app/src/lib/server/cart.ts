@@ -9,6 +9,7 @@ import {
 	type SizeSelection
 } from '#lib/utils/sizes';
 import { getSizes, sizeStock } from './sizes';
+import { getLivePromos } from './promos';
 
 type Exec = typeof db | Tx;
 export type CartKind = 'product' | 'bundle';
@@ -274,6 +275,12 @@ export async function getCartDetails(userId: number) {
 		}
 	}
 
+	// Promo produk yang sedang berlaku: harga keranjang = harga promo (dihitung ulang tiap dimuat, bukan dari klien)
+	const livePromos = getLivePromos(
+		db,
+		items.flatMap((i) => (i.productId ? [i.productId] : []))
+	);
+
 	const formattedItems = [];
 	let subtotal = 0;
 	let voucherSubtotal = 0;
@@ -286,7 +293,9 @@ export async function getCartDetails(userId: number) {
 		const refId = (it.productId ?? it.bundleId)!;
 		const name = (isProduct ? it.prodName : it.bundleName) ?? '(tidak tersedia)';
 		const slug = (isProduct ? it.prodSlug : it.bundleSlug) ?? '';
-		const price = isProduct ? (it.prodPrice ?? 0) : (it.bundlePrice ?? 0);
+		const promo = isProduct && it.productId ? livePromos.get(it.productId) : undefined;
+		const normalPrice = isProduct ? (it.prodPrice ?? 0) : (it.bundlePrice ?? 0);
+		const price = promo?.promoPrice ?? normalPrice;
 		const image = isProduct ? it.prodImage : it.bundleImage;
 		const active = Boolean(isProduct ? it.prodActive : it.bundleActive);
 		const deleted = Boolean(isProduct ? it.prodDeleted : it.bundleDeleted);
@@ -298,8 +307,8 @@ export async function getCartDetails(userId: number) {
 		const lineSubtotal = price * it.quantity;
 		// hanya baris yang dicentang DAN tanpa masalah yang ikut dihitung
 		const unitWeight = isProduct ? (it.prodWeight ?? 0) : (bundleWeight.get(refId) ?? 0);
-		// paket bundling tidak pernah berhak voucher; produk satuan berhak kecuali ditandai eksklusif
-		const voucherEligible = isProduct && it.prodVoucherEligible !== false;
+		// paket bundling tidak pernah berhak voucher diskon; produk satuan berhak kecuali ditandai eksklusif atau sedang promo
+		const voucherEligible = isProduct && it.prodVoucherEligible !== false && !promo;
 		if (it.isSelected && !problem) {
 			subtotal += lineSubtotal;
 			if (voucherEligible) voucherSubtotal += lineSubtotal;
@@ -325,6 +334,9 @@ export async function getCartDetails(userId: number) {
 			name,
 			slug,
 			price,
+			/** harga normal bila produk sedang promo (untuk harga coret), selain itu null */
+			originalPrice: promo ? normalPrice : null,
+			promoPercent: promo?.percent ?? null,
 			image,
 			quantity: it.quantity,
 			size: it.size,

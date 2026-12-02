@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { users } from '#lib/server/db/schema';
 import { requireUser } from '#lib/server/guards';
+import { claimableWelcomeRules, listPersonalVouchers } from '#lib/server/personal-vouchers';
 import {
 	createSession,
 	destroyAllSessions,
@@ -39,6 +40,12 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.limit(1);
 
 	return {
+		// voucher pribadi yang bisa dipakai + yang bisa diklaim (lencana di pintasan "Voucher saya")
+		activeVouchers:
+			sessionUser.role === 'konsumen'
+				? listPersonalVouchers(db, sessionUser.id).filter((v) => v.state === 'aktif').length +
+					claimableWelcomeRules(db, sessionUser.id).length
+				: 0,
 		profile: {
 			...userData,
 			// alamat lama (satu kolom teks) ditampilkan di kolom detail agar tidak hilang saat dilengkapi

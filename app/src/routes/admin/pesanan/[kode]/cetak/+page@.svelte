@@ -232,6 +232,12 @@
 					<dt>Ongkos kirim{o.shippingService ? ` (${o.shippingService})` : ''}</dt>
 					<dd>{formatRupiah(o.shippingCost)}</dd>
 				</div>
+				{#if o.shippingDiscount > 0}
+					<div class="flex justify-between">
+						<dt>Voucher ongkir {o.shippingVoucherCode}</dt>
+						<dd>−{formatRupiah(o.shippingDiscount)}</dd>
+					</div>
+				{/if}
 				<div class="flex justify-between border-t-2 border-ink pt-2 text-base font-bold">
 					<dt>Total</dt>
 					<dd>{formatRupiah(o.total)}</dd>

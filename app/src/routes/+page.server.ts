@@ -1,9 +1,10 @@
-import { and, count, desc, eq, isNull } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import { db } from '#lib/server/db';
-import { bundleItems, bundles, categories, products } from '#lib/server/db/schema';
+import { bundleItems, bundles, categories, productPromos, products } from '#lib/server/db/schema';
 import { effectiveBundleStock } from '#lib/utils/bundle';
 import { getProductStats } from '#lib/server/recommendations';
 import { listHomeVouchers } from '#lib/server/vouchers';
+import { attachPromos } from '#lib/server/promos';
 
 export const load = async ({ locals }) => {
 	const latestProducts = await db
@@ -72,6 +73,29 @@ export const load = async ({ locals }) => {
 		})
 	);
 
+	// produk yang sedang diskon untuk section promo (promo yang belum mulai / sudah lewat disaring oleh attachPromos)
+	const promoCandidates = await db
+		.select({
+			id: products.id,
+			name: products.name,
+			slug: products.slug,
+			price: products.price,
+			stock: products.stock,
+			imageUrl: products.imageUrl,
+			categoryName: categories.name
+		})
+		.from(productPromos)
+		.innerJoin(products, eq(products.id, productPromos.productId))
+		.leftJoin(categories, eq(categories.id, products.categoryId))
+		.where(
+			and(eq(productPromos.isActive, true), eq(products.isActive, true), isNull(products.deletedAt))
+		)
+		.orderBy(desc(productPromos.id))
+		.limit(24);
+	const promoProducts = attachPromos(db, promoCandidates)
+		.filter((p) => p.promoPrice !== null)
+		.slice(0, 8);
+
 	const stats = getProductStats(latestProducts.map((p) => p.id));
 
 	const allCategories = await db
@@ -94,11 +118,12 @@ export const load = async ({ locals }) => {
 		.orderBy(categories.name);
 
 	return {
-		products: latestProducts.map((p) => ({
+		products: attachPromos(db, latestProducts).map((p) => ({
 			...p,
 			rating: stats.get(p.id)?.rating ?? null,
 			reviewCount: stats.get(p.id)?.reviewCount ?? 0
 		})),
+		promoProducts,
 		bundles: bundlesWithDetails,
 		categories: allCategories,
 		// banner promo: voucher aktif yang ditandai admin; pelanggan yang jatahnya habis tidak melihatnya

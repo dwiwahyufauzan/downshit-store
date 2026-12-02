@@ -315,6 +315,8 @@
 						href="/produk/{prod.slug}"
 						name={prod.name}
 						price={prod.price}
+						promoPrice={prod.promoPrice}
+						promoPercent={prod.promoPercent}
 						imageUrl={prod.imageUrl}
 						stock={prod.stock}
 						label={prod.categoryName}

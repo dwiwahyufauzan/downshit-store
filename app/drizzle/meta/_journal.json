@@ -64,6 +64,27 @@
       "when": 1796108397568,
       "tag": "0008_product_voucher_eligible",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796112193221,
+      "tag": "0009_voucher_pribadi",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796113855983,
+      "tag": "0010_voucher_target_belanja",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796114519039,
+      "tag": "0011_promo_produk_dan_voucher_otomatis",
+      "breakpoints": true
     }
   ]
 }

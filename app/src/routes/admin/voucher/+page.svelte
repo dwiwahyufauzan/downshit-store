@@ -32,6 +32,7 @@
 
 	// nilai awal form: voucher yang sedang diubah, atau isian terakhir bila validasi gagal
 	const init = $derived({
+		kind: editing?.kind ?? v.kind ?? 'discount',
 		code: editing?.code ?? v.code ?? '',
 		description: editing?.description ?? v.description ?? '',
 		type: editing?.type ?? v.type ?? 'percent',
@@ -42,18 +43,24 @@
 		endsOn: editing ? ymd(editing.endsAt) : (v.endsOn ?? ''),
 		usageLimit: editing?.usageLimit ?? v.usageLimit ?? '',
 		perUserLimit: editing?.perUserLimit ?? v.perUserLimit ?? 1,
-		isActive: editing ? editing.isActive : form?.errors ? Boolean(v.isActive) : true
+		isActive: editing ? editing.isActive : form?.errors ? Boolean(v.isActive) : true,
+		showOnHome: editing ? editing.showOnHome : form?.errors ? Boolean(v.showOnHome) : false,
+		autoApply: editing ? editing.autoApply : form?.errors ? Boolean(v.autoApply) : true
 	});
 	const isPercent = $derived((typeSel ?? String(init.type)) === 'percent');
+	let kindSel = $state<string | null>(null);
+	const isShipping = $derived((kindSel ?? String(init.kind)) === 'shipping');
 
 	function startEdit(x: V) {
 		editing = x;
 		typeSel = null;
+		kindSel = null;
 		formEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 	}
 	function cancelEdit() {
 		editing = null;
 		typeSel = null;
+		kindSel = null;
 	}
 
 	/* ---------- status & ringkasan ---------- */
@@ -96,7 +103,12 @@
 		)
 	);
 
-	const discount = (x: V) => (x.type === 'percent' ? `${x.value}%` : formatRupiah(x.value));
+	const discount = (x: V) =>
+		x.kind === 'shipping' && x.type === 'percent' && x.value >= 100
+			? 'Gratis ongkir'
+			: x.type === 'percent'
+				? `${x.value}%`
+				: formatRupiah(x.value);
 	const discountNote = (x: V) =>
 		x.type === 'percent' && x.maxDiscount ? `maks. ${formatRupiah(x.maxDiscount)}` : '';
 	const period = (x: V) =>
@@ -159,6 +171,23 @@
 						<legend class="mb-3 text-xs font-bold tracking-[0.14em] text-ink uppercase">
 							1 · Identitas
 						</legend>
+						<div class="md:col-span-3">
+							<label for="kind" class="label">Jenis voucher</label>
+							<select
+								id="kind"
+								name="kind"
+								value={init.kind}
+								onchange={(e) => (kindSel = e.currentTarget.value)}
+							>
+								<option value="discount">Diskon harga barang</option>
+								<option value="shipping">Gratis ongkir / potongan ongkos kirim</option>
+							</select>
+							<p class="mt-1 text-xs text-smoke">
+								{isShipping
+									? 'Potongan dihitung dari ongkos kirim. Untuk gratis ongkir pilih Persen 100%; batasi dengan "Batas potongan". Minimal belanja dihitung dari seluruh isi keranjang.'
+									: 'Potongan dihitung dari produk satuan yang berhak voucher (bukan bundling, eksklusif, atau produk promo).'}
+							</p>
+						</div>
 						<div>
 							<label for="code" class="label">Kode voucher</label>
 							<input
@@ -289,21 +318,63 @@
 								value={init.perUserLimit}
 								required
 							/>
+							<p class="mt-1 text-xs text-smoke">
+								Bawaan 1: pelanggan yang sudah memakai voucher ini tidak bisa memakainya lagi di
+								checkout berikutnya (kembali tersedia bila pesanannya dibatalkan).
+							</p>
 							{#if err('perUserLimit')}<p class="field-error">{err('perUserLimit')}</p>{/if}
 						</div>
 						<p class="text-xs text-smoke md:col-span-4">
 							Tanggal mengikuti zona waktu WIB. Kosongkan tanggal atau kuota bila voucher tidak
-							dibatasi. Voucher tidak berlaku untuk paket bundling dan produk yang ditandai "tanpa
-							voucher" (atur di Ubah produk); potongan serta minimal belanja dihitung dari produk
-							yang berhak saja.
+							dibatasi. Voucher diskon tidak berlaku untuk paket bundling, produk yang ditandai
+							"tanpa voucher" (atur di Ubah produk), dan produk promo; potongan serta minimal
+							belanja dihitung dari produk yang berhak saja. Voucher gratis ongkir berlaku untuk
+							semua isi keranjang.
 						</p>
 					</fieldset>
 
-					<div class="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
-						<label class="flex cursor-pointer items-center gap-2 text-sm">
-							<input type="checkbox" name="isActive" checked={Boolean(init.isActive)} />
-							Voucher aktif (bisa dipakai pelanggan)
-						</label>
+					<div class="flex flex-wrap items-start justify-between gap-4 border-t border-line pt-5">
+						<div class="space-y-3">
+							<label class="flex cursor-pointer items-center gap-2 text-sm">
+								<input type="checkbox" name="isActive" checked={Boolean(init.isActive)} />
+								Voucher aktif (bisa dipakai pelanggan)
+							</label>
+							<label class="flex cursor-pointer items-start gap-2 text-sm">
+								<input
+									type="checkbox"
+									name="autoApply"
+									checked={Boolean(init.autoApply)}
+									class="mt-0.5"
+									data-testid="auto-apply"
+								/>
+								<span>
+									Pasang otomatis di checkout
+									<span class="hint !mt-0.5 block">
+										Voucher muncul di dropdown voucher pelanggan dan yang paling hemat dipilihkan
+										otomatis, tanpa mengetik kode. Matikan untuk voucher khusus yang hanya bisa
+										dipakai dengan kode.
+									</span>
+								</span>
+							</label>
+							<label class="flex cursor-pointer items-start gap-2 text-sm">
+								<input
+									type="checkbox"
+									name="showOnHome"
+									checked={Boolean(init.showOnHome)}
+									class="mt-0.5"
+									data-testid="show-on-home"
+								/>
+								<span>
+									Tampilkan di banner beranda
+									<span class="hint !mt-0.5 block">
+										Banner otomatis hilang dari pelanggan saat <strong>kuota total habis</strong>,
+										<strong>masa berlaku berakhir</strong>, atau pelanggan itu sudah mencapai
+										<strong>batas pemakaian per pelanggan</strong>. Biarkan mati untuk voucher
+										privat.
+									</span>
+								</span>
+							</label>
+						</div>
 						<div class="flex gap-3">
 							{#if editing}
 								<button type="button" class="btn" onclick={cancelEdit}>Batal</button>
@@ -344,7 +415,13 @@
 				/>
 			</div>
 
-			<div class="table-wrap">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				tabindex="0"
+				role="region"
+				aria-label="Tabel data (geser untuk melihat kolom lain)"
+				class="table-wrap"
+			>
 				<table class="data-table">
 					<thead>
 						<tr>
@@ -375,6 +452,16 @@
 								<tr class={editing?.id === x.id ? 'bg-mist' : ''}>
 									<td class="min-w-40">
 										<span class="font-mono font-bold tracking-wide">{x.code}</span>
+										<span class="mt-0.5 flex flex-wrap gap-1">
+											<span class="badge badge-outline"
+												>{x.kind === 'shipping' ? 'Ongkir' : 'Diskon'}</span
+											>
+											{#if x.autoApply}<span
+													class="badge badge-ink"
+													title="Dipilihkan otomatis di checkout">Otomatis</span
+												>{:else}<span class="badge badge-muted" title="Hanya lewat kode">Kode</span
+												>{/if}
+										</span>
 										{#if x.description}
 											<span
 												class="block max-w-56 truncate text-xs text-smoke"
@@ -414,6 +501,16 @@
 									</td>
 									<td>
 										<span class="badge {STATUS[status].cls}">{STATUS[status].text}</span>
+										{#if x.showOnHome}
+											<span
+												class="mt-1 block text-[11px] text-smoke"
+												title={status === 'aktif'
+													? 'Sedang tampil di banner beranda'
+													: 'Ditandai untuk banner, tetapi tidak tampil karena statusnya bukan aktif'}
+											>
+												{status === 'aktif' ? '● Di banner' : '○ Banner (tersembunyi)'}
+											</span>
+										{/if}
 									</td>
 									<td>
 										<div class="flex flex-wrap justify-end gap-2">

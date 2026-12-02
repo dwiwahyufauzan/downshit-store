@@ -6,7 +6,8 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PaymentMethodPicker from '#lib/components/PaymentMethodPicker.svelte';
 	import ShippingPicker from '#lib/components/ShippingPicker.svelte';
-	import VoucherBox from '#lib/components/VoucherBox.svelte';
+	import VoucherPicker from '#lib/components/VoucherPicker.svelte';
+	import type { AppliedVouchers, VoucherSelection } from '#lib/utils/voucher-options';
 	import type { PaymentMethod } from '#lib/constants';
 	import { formatRupiah } from '#lib/utils/format';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
@@ -44,13 +45,22 @@
 		addressMode === 'profil' && data.defaultAddress ? data.defaultAddress.postalCode : postal
 	);
 
+	// pilihan voucher sebelumnya bila form dikembalikan karena galat (kosong = tanpa voucher)
+	const formSelection = $derived.by((): VoucherSelection => {
+		const v = form?.values as { voucherItems?: string; voucherShipping?: string } | undefined;
+		return v && ('voucherItems' in v || 'voucherShipping' in v)
+			? { items: v.voucherItems || null, shipping: v.voucherShipping || null }
+			: {};
+	});
+
 	// diisi ShippingPicker: ongkir terpilih & alasan tombol "Buat pesanan" belum boleh ditekan
 	let shippingCost = $state(0);
 	let blocker = $state<'none' | 'waiting' | 'pick' | 'failed'>('none');
-	// diisi VoucherBox
-	let voucher = $state<{ code: string; discount: number } | null>(null);
-	const discount = $derived(voucher?.discount ?? 0);
-	const total = $derived(data.subtotal - discount + shippingCost);
+	// diisi VoucherPicker: voucher diskon & voucher ongkir yang terpasang
+	let vouchers = $state<AppliedVouchers>({ items: null, shipping: null });
+	const discount = $derived(vouchers.items?.discount ?? 0);
+	const shippingDiscount = $derived(Math.min(vouchers.shipping?.discount ?? 0, shippingCost));
+	const total = $derived(data.subtotal - discount + shippingCost - shippingDiscount);
 </script>
 
 <svelte:head>
@@ -322,7 +332,8 @@
 						<div class="min-w-0 flex-1">
 							<p class="truncate text-xs font-bold tracking-[0.06em] uppercase">{item.name}</p>
 							<p class="mt-0.5 text-xs text-smoke">
-								{item.quantity} &times; {formatRupiah(item.price)}
+								{item.quantity} &times; {formatRupiah(item.price)}{#if item.originalPrice}
+									<span class="price-old ml-1">{formatRupiah(item.originalPrice)}</span>{/if}
 								{#if !item.voucherEligible}&middot; tanpa voucher{/if}
 							</p>
 							{#if item.sizeParts.length > 0}
@@ -347,11 +358,22 @@
 					)}. Paket bundling dan produk eksklusif tidak ikut dipotong.
 				</p>
 			{/if}
-			<VoucherBox
-				initialCode={(form?.values as { voucherCode?: string } | undefined)?.voucherCode ?? ''}
-				error={form?.errors?.voucherCode?.[0]}
-				bind:applied={voucher}
+			{#if data.hasClaimableVoucher}
+				<p class="mt-5 border border-dashed border-ink px-3 py-2 text-xs" data-testid="klaim-hint">
+					Kamu punya voucher selamat datang yang belum diklaim.
+					<a href="/profil/voucher" class="link font-semibold text-ink">Klaim sekarang</a>, lalu
+					kembali ke sini.
+				</p>
+			{/if}
+			<VoucherPicker
+				initial={data.voucherChoices}
+				{shippingCost}
+				initialSelection={formSelection}
+				bind:applied={vouchers}
 			/>
+			{#if form?.errors?.voucherCode?.[0]}<p class="field-error">
+					{form.errors.voucherCode[0]}
+				</p>{/if}
 
 			<dl class="mt-5 space-y-3 text-sm">
 				<div class="flex items-center justify-between gap-4">
@@ -360,7 +382,7 @@
 				</div>
 				{#if discount > 0}
 					<div class="flex items-center justify-between gap-4">
-						<dt class="text-smoke">Voucher {voucher?.code}</dt>
+						<dt class="text-smoke">Voucher {vouchers.items?.code}</dt>
 						<dd class="price">−{formatRupiah(discount)}</dd>
 					</div>
 				{/if}
@@ -372,6 +394,12 @@
 							)}{/if}
 					</dd>
 				</div>
+				{#if shippingDiscount > 0}
+					<div class="flex items-center justify-between gap-4">
+						<dt class="text-smoke">Voucher ongkir {vouchers.shipping?.code}</dt>
+						<dd class="price">−{formatRupiah(shippingDiscount)}</dd>
+					</div>
+				{/if}
 			</dl>
 
 			<div class="divider mt-5 flex items-baseline justify-between gap-4 pt-5">

@@ -5,6 +5,8 @@ import { db } from '#lib/server/db';
 import { users } from '#lib/server/db/schema';
 import { getCartDetails } from '#lib/server/cart';
 import { getSettings } from '#lib/server/settings';
+import { claimableWelcomeRules } from '#lib/server/personal-vouchers';
+import { listVoucherOptions, planVouchers } from '#lib/server/vouchers';
 import { getShippingOptions, shippingApiEnabled } from '#lib/server/shipping';
 import { userAddressColumns } from '#lib/server/user-address';
 import { resolveVillageCode } from '#lib/server/wilayah';
@@ -58,6 +60,21 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const defaultAddress = userProfile ? addressOf(userProfile) : null;
 	const paymentOptions = await getPaymentOptions(settings);
 
+	// pilihan voucher awal (SSR): dinilai terhadap ongkir flat; bila tarif kurir dipakai, ongkir baru diketahui di klien
+	const voucherCtx = {
+		eligibleSubtotal: cart.voucherSubtotal,
+		cartSubtotal: cart.subtotal,
+		shippingCost: shippingApiEnabled(settings) ? 0 : shippingCost
+	};
+	const initialPlan = planVouchers(db, locals.user.id, voucherCtx);
+	const initialChoices = {
+		...listVoucherOptions(db, locals.user.id, voucherCtx),
+		best: {
+			items: initialPlan.items?.voucher.code ?? null,
+			shipping: initialPlan.shipping?.voucher.code ?? null
+		}
+	};
+
 	return {
 		items,
 		totalItems: cart.selectedUnits,
@@ -85,7 +102,11 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		weightGrams: cart.selectedWeight,
 		shippingCost,
 		subtotal,
-		voucherSubtotal
+		voucherSubtotal,
+		// ada voucher selamat datang yang belum diklaim: pelanggan diingatkan sebelum membayar
+		hasClaimableVoucher: claimableWelcomeRules(db, locals.user.id).length > 0,
+		// voucher yang tersedia untuk dropdown (ongkir flat bila tarif kurir belum dipilih; klien memuat ulang saat ongkir berubah)
+		voucherChoices: initialChoices
 	};
 };
 
@@ -120,6 +141,13 @@ export const actions: Actions = {
 			postalCode: formData.get('postalCode')?.toString() ?? '',
 			shippingOption: formData.get('shippingOption')?.toString() || undefined,
 			voucherCode: formData.get('voucherCode')?.toString() || undefined,
+			// pilihan dropdown voucher (dipertahankan bila form dikembalikan karena galat)
+			...(formData.has('voucherItems')
+				? { voucherItems: formData.get('voucherItems')?.toString() ?? '' }
+				: {}),
+			...(formData.has('voucherShipping')
+				? { voucherShipping: formData.get('voucherShipping')?.toString() ?? '' }
+				: {}),
 			notes: formData.get('notes')?.toString() || undefined,
 			paymentMethod: formData.get('paymentMethod')?.toString() || undefined
 		};
@@ -192,6 +220,11 @@ export const actions: Actions = {
 		// hanya alamat baru yang bisa disimpan sebagai default (alamat profil sudah tersimpan)
 		const saveToProfile =
 			parse.data.addressMode === 'baru' && formData.get('saveToProfile') === 'on';
+		const voucherCodes = [
+			formData.get('voucherItems')?.toString().trim(),
+			formData.get('voucherShipping')?.toString().trim(),
+			parse.data.voucherCode
+		].filter((c): c is string => Boolean(c));
 		let createdOrder: { orderId: number; code: string };
 
 		try {
@@ -203,7 +236,13 @@ export const actions: Actions = {
 				saveToProfile,
 				addressParts: address!,
 				villageCode,
-				voucherCode: parse.data.voucherCode,
+				// pilihan dropdown: field ada (kosong = "tanpa voucher") → dipakai apa adanya; field tidak ada
+				// (mis. tanpa JavaScript) → server memilihkan voucher terbaik. Dihitung ulang & divalidasi di transaksi pesanan.
+				voucherCodes: voucherCodes,
+				autoVouchers: {
+					items: !formData.has('voucherItems') && !parse.data.voucherCode,
+					shipping: !formData.has('voucherShipping')
+				},
 				shipping: {
 					cost: chosen.price,
 					service: quote.source === 'api' ? chosen.label : null,

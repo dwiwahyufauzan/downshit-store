@@ -1,6 +1,7 @@
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { db } from './db';
 import { products, wishlists } from './db/schema';
+import { attachPromos } from './promos';
 
 /** Batas favorit per pengguna: mencegah tabel membengkak oleh skrip/klik berulang. */
 export const MAX_WISHLIST = 200;
@@ -72,21 +73,24 @@ export function isWishlisted(userId: number, productId: number): boolean {
 
 /** Produk favorit (terbaru disimpan dulu); produk nonaktif/terhapus tidak ditampilkan. */
 export function listWishlist(userId: number) {
-	return db
-		.select({
-			id: products.id,
-			name: products.name,
-			slug: products.slug,
-			price: products.price,
-			stock: products.stock,
-			imageUrl: products.imageUrl,
-			savedAt: wishlists.createdAt
-		})
-		.from(wishlists)
-		.innerJoin(products, eq(products.id, wishlists.productId))
-		.where(
-			and(eq(wishlists.userId, userId), eq(products.isActive, true), isNull(products.deletedAt))
-		)
-		.orderBy(desc(wishlists.createdAt), desc(wishlists.id))
-		.all();
+	return attachPromos(
+		db,
+		db
+			.select({
+				id: products.id,
+				name: products.name,
+				slug: products.slug,
+				price: products.price,
+				stock: products.stock,
+				imageUrl: products.imageUrl,
+				savedAt: wishlists.createdAt
+			})
+			.from(wishlists)
+			.innerJoin(products, eq(products.id, wishlists.productId))
+			.where(
+				and(eq(wishlists.userId, userId), eq(products.isActive, true), isNull(products.deletedAt))
+			)
+			.orderBy(desc(wishlists.createdAt), desc(wishlists.id))
+			.all()
+	);
 }

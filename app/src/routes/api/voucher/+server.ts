@@ -8,7 +8,7 @@ import type { RequestHandler } from './$types';
 
 /**
  * Pratinjau potongan voucher untuk item keranjang yang dicentang:
- *   GET /api/voucher?code=HEMAT10 → { ok, code?, discount?, message? }
+ *   GET /api/voucher?code=HEMAT10[&ship=15000] → { ok, code?, kind?, discount?, message? }
  * Hanya tampilan; checkout memeriksa ulang dan mengambil kuota di dalam transaksi pesanan.
  */
 export const GET: RequestHandler = async ({ locals, url }) => {
@@ -18,10 +18,17 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
 	const code = url.searchParams.get('code') ?? '';
 	const cart = await getCartDetails(user.id);
-	const r = checkVoucher(db, code, user.id, cart.voucherSubtotal, new Date(), cart.subtotal);
+	const ship = Math.max(0, Number.parseInt(url.searchParams.get('ship') ?? '0', 10) || 0);
+	const r = checkVoucher(db, code, user.id, cart.voucherSubtotal, new Date(), cart.subtotal, ship);
 	return json(
 		r.ok
-			? { ok: true, code: r.voucher.code, discount: r.discount, description: r.voucher.description }
+			? {
+					ok: true,
+					code: r.voucher.code,
+					kind: r.voucher.kind,
+					discount: r.discount,
+					description: r.voucher.description
+				}
 			: { ok: false, message: r.message },
 		{ headers: { 'cache-control': 'private, no-store' } }
 	);

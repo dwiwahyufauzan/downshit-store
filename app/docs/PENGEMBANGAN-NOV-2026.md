@@ -43,11 +43,33 @@ tamu melihat ukuran produk sebelum diminta masuk; tombol tampilkan/sembunyikan p
 (`PasswordInput.svelte`); pemilih berkas berbahasa Indonesia (`FileInput.svelte`); penanda tahap & nomor bagian
 di checkout; foto + nama barang di riwayat pesanan; tombol Hapus di daftar admin dibuat lebih tenang.
 
+## 3c. Voucher pribadi (Desember 2026)
+
+| Bagian         | Ringkas                                                                                                                                                                                                                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tabel          | `voucher_rules` (aturan) + kolom `owner_user_id`, `rule_id`, `milestone` di `vouchers`; indeks unik (aturan, pemilik, tahap) menjamin satu pencapaian tidak pernah menerbitkan dua voucher                                                                                                    |
+| Selamat datang | Diklaim sendiri oleh pengguna baru (belum punya pesanan yang berjalan/selesai) lewat `/profil/voucher`; klaim kedua/bersamaan tidak menerbitkan voucher kedua                                                                                                                                 |
+| Pencapaian     | Berdasarkan **total uang yang dibelanjakan** (subtotal − diskon, tanpa ongkir, pesanan selesai). Diterbitkan di dalam transaksi `completeOrder` bila pesanan **melewati** target (tidak berlaku surut, jadi pelanggan lama tidak dibanjiri); kegagalan tidak membatalkan penyelesaian pesanan |
+| Kepemilikan    | `checkVoucher` menolak voucher milik orang lain dengan pesan umum; pembatalan pesanan mengembalikan voucher                                                                                                                                                                                   |
+| Banner & batas | Banner **hanya** memuat voucher event (umum); voucher pribadi/diklaim tidak pernah tampil di banner. Voucher event yang kuota/masa berlakunya habis hilang dari banner (masa berlaku juga hilang tanpa memuat ulang)                                                                          |
+| Perbaikan      | Formulir voucher admin kini punya kotak "Tampilkan di banner beranda" (sebelumnya tidak ada, dan menyimpan ulang voucher selalu mematikan penanda banner)                                                                                                                                     |
+
+## 3d. Voucher otomatis, gratis ongkir & Promo produk (Desember 2026)
+
+| Bagian                 | Ringkas                                                                                                                                                                                                                                                           |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Jenis voucher          | `vouchers.kind` = `discount` (diskon barang) atau `shipping` (potongan/gratis ongkir); `auto_apply` = muncul di dropdown & dipilihkan otomatis (migrasi 0011 mempertahankan perilaku lama)                                                                        |
+| Satu fungsi, dua pakai | `planVouchers` (vouchers.ts) dipakai SAMA oleh pratinjau keranjang/checkout dan pembuatan pesanan: angka yang dilihat pelanggan = angka yang ditagih                                                                                                              |
+| Aturan gabung          | Maks. 1 diskon (event ATAU pribadi) + 1 ongkir. Pribadi hanya lewat kode, tidak di dropdown/otomatis; event vs pribadi ditolak di server (`PERSONAL_VS_EVENT`) dan dikunci di UI                                                                                  |
+| Pesanan                | `orders.shipping_discount` / `shipping_voucher_code`; total = subtotal − diskon + ongkir − diskon ongkir; `voucher_redemptions` unik per (pesanan, voucher); pembatalan mengembalikan semuanya                                                                    |
+| Midtrans & laporan     | `item_details` = item − diskon + ongkir yang ditagihkan (= gross_amount); laporan: ongkir ditagihkan + subsidi voucher ongkir terpisah, kolom baru di CSV                                                                                                         |
+| Promo produk           | Tabel `product_promos` (satu per produk); harga promo dikunci di pesanan; produk promo tidak ikut voucher diskon; isi bundling tak bisa dipromo (dua arah). Urut/filter harga katalog memakai harga promo (`effectivePriceSql`, dites sama dengan `promoPriceOf`) |
+
 ## 4. Struktur kode
 
 - Query katalog publik dan daftar admin dipindah dari controller ke `lib/server/catalog.ts` dan `admin-lists.ts`.
 - Halaman besar dipecah: `pesanan/[kode]` (786→573 baris), `checkout` (545→368), `produk/[slug]` (542→460), dengan
-  komponen `OrderItemsSection`, `OrderReviewsSection`, `ShipmentPanel`, `ShippingPicker`, `VoucherBox`,
+  komponen `OrderItemsSection`, `OrderReviewsSection`, `ShipmentPanel`, `ShippingPicker`, `VoucherPicker`,
   `ProductReviews` yang masing-masing punya tes komponen.
 - Peta MVC: `docs/STRUKTUR-MVC.md`.
 

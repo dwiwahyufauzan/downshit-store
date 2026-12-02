@@ -116,7 +116,13 @@
 	<!-- Stok produk -->
 	<section class="pt-6">
 		<h2 class="panel-title mb-3">Stok produk ({data.products.length} item)</h2>
-		<div class="table-wrap">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			tabindex="0"
+			role="region"
+			aria-label="Tabel data (geser untuk melihat kolom lain)"
+			class="table-wrap"
+		>
 			<table class="data-table">
 				<thead>
 					<tr>
@@ -181,7 +187,13 @@
 	<!-- Kuota bundling -->
 	<section class="pt-8">
 		<h2 class="panel-title mb-3">Kuota paket bundling ({data.bundles.length} paket)</h2>
-		<div class="table-wrap">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			tabindex="0"
+			role="region"
+			aria-label="Tabel data (geser untuk melihat kolom lain)"
+			class="table-wrap"
+		>
 			<table class="data-table">
 				<thead>
 					<tr>
@@ -218,7 +230,13 @@
 	<!-- Riwayat mutasi stok (hanya baca) -->
 	<section class="space-y-3 pt-8">
 		<h2 class="panel-title">Riwayat mutasi stok ({data.totalMovements} catatan)</h2>
-		<div class="table-wrap">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			tabindex="0"
+			role="region"
+			aria-label="Tabel data (geser untuk melihat kolom lain)"
+			class="table-wrap"
+		>
 			<table class="data-table">
 				<thead>
 					<tr>

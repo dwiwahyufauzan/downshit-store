@@ -242,6 +242,48 @@ describe('mulai pembayaran online', () => {
 		expect(body.item_details.some((i) => i.price < 0)).toBe(true);
 	});
 
+	it('voucher diskon + gratis ongkir: jumlah item_details (diskon negatif, tanpa baris ongkir) = gross_amount', async () => {
+		await enable('ewallet');
+		db.insert(vouchers).values({ code: 'EVENT20', type: 'percent', value: 20 }).run();
+		db.insert(vouchers)
+			.values({ code: 'GRATIS', kind: 'shipping', type: 'percent', value: 100 })
+			.run();
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		const { code } = await createOrderFromCart(buyerId, {
+			...SHIP,
+			voucherCodes: ['EVENT20', 'GRATIS']
+		});
+		await startOnlinePayment(code, buyerId, 'ewallet');
+
+		const snap = calls.find((c) => c.url.includes('/snap/v1/transactions'))!;
+		const body = snap.body as {
+			transaction_details: { gross_amount: number };
+			item_details: { name: string; price: number; quantity: number }[];
+		};
+		// Rp 100.000 − 20% + ongkir Rp 15.000 − gratis ongkir = Rp 80.000
+		expect(body.transaction_details.gross_amount).toBe(80_000);
+		expect(body.item_details.reduce((s, i) => s + i.price * i.quantity, 0)).toBe(80_000);
+		expect(body.item_details.some((i) => i.name === 'Ongkos kirim')).toBe(false);
+		expect(body.item_details.some((i) => i.price < 0)).toBe(true);
+	});
+
+	it('voucher ongkir sebagian: baris ongkir memuat ongkir yang masih ditagihkan', async () => {
+		await enable('ewallet');
+		db.insert(vouchers)
+			.values({ code: 'ONGKIR5', kind: 'shipping', type: 'fixed', value: 5_000 })
+			.run();
+		await cartAdd(buyerId, 'product', kaosId, 1);
+		const { code } = await createOrderFromCart(buyerId, { ...SHIP, voucherCodes: ['ONGKIR5'] });
+		await startOnlinePayment(code, buyerId, 'ewallet');
+		const body = calls.find((c) => c.url.includes('/snap/v1/transactions'))!.body as {
+			transaction_details: { gross_amount: number };
+			item_details: { name: string; price: number; quantity: number }[];
+		};
+		expect(body.transaction_details.gross_amount).toBe(110_000); // 100.000 + (15.000 − 5.000)
+		expect(body.item_details.find((i) => i.name === 'Ongkos kirim')?.price).toBe(10_000);
+		expect(body.item_details.reduce((s, i) => s + i.price * i.quantity, 0)).toBe(110_000);
+	});
+
 	it('memakai ulang halaman bayar untuk metode yang sama (tanpa transaksi baru)', async () => {
 		await enable('qris');
 		const { orderId, code } = await newOrder();

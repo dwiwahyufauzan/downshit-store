@@ -2,6 +2,8 @@
 import { formatRupiah } from './format';
 
 export type PromoVoucher = {
+	/** 'discount' (bawaan) = potongan harga barang · 'shipping' = potongan/gratis ongkos kirim */
+	kind?: 'discount' | 'shipping';
 	code: string;
 	description: string | null;
 	type: 'percent' | 'fixed';
@@ -13,9 +15,14 @@ export type PromoVoucher = {
 	remaining: number | null;
 };
 
-/** "Diskon 10%" / "Potongan Rp 25.000" */
-export const promoHeadline = (v: Pick<PromoVoucher, 'type' | 'value'>) =>
-	v.type === 'percent' ? `Diskon ${v.value}%` : `Potongan ${formatRupiah(v.value)}`;
+/** "Diskon 10%" / "Potongan Rp 25.000"; voucher ongkir: "Gratis ongkir" / "Diskon ongkir 50%" / "Potongan ongkir Rp 10.000" */
+export const promoHeadline = (v: Pick<PromoVoucher, 'type' | 'value' | 'kind'>) => {
+	if (v.kind === 'shipping') {
+		if (v.type === 'percent') return v.value >= 100 ? 'Gratis ongkir' : `Diskon ongkir ${v.value}%`;
+		return `Potongan ongkir ${formatRupiah(v.value)}`;
+	}
+	return v.type === 'percent' ? `Diskon ${v.value}%` : `Potongan ${formatRupiah(v.value)}`;
+};
 
 /** "Min. belanja Rp 100.000 · maks. potongan Rp 30.000" (kosong bila tanpa syarat) */
 export function promoCondition(v: Pick<PromoVoucher, 'type' | 'minSubtotal' | 'maxDiscount'>) {

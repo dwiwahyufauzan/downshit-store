@@ -136,6 +136,10 @@
 		font-weight: 300;
 		-webkit-font-smoothing: antialiased;
 	}
+	/* fieldset bawaan browser punya min-width: min-content sehingga bisa melebarkan halaman di layar sempit */
+	fieldset {
+		min-width: 0;
+	}
 	h1,
 	h2,
 	h3,
@@ -557,6 +561,10 @@
 	.badge-sale {
 		background: var(--color-sale);
 		color: #fff;
+	}
+	/* tema gelap: token sale terang dipakai untuk teks; latar lencana dibuat lebih pekat agar teks putih terbaca */
+	.theme-dark .badge-sale {
+		background: #cc1f3a;
 	}
 	.badge-ok {
 		background: var(--color-ok-bg);

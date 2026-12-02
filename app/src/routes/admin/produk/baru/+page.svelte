@@ -279,10 +279,6 @@
 										idx
 											? 'border-ink shadow'
 											: 'border-line hover:border-smoke'}"
-										onclick={() => (activePreviewIndex = idx)}
-										onkeydown={(e) => e.key === 'Enter' && (activePreviewIndex = idx)}
-										role="button"
-										tabindex="0"
 										title="Klik untuk melihat pratinjau"
 									>
 										<img
@@ -290,6 +286,12 @@
 											alt="Thumbnail {idx + 1}"
 											class="h-full w-full object-cover"
 										/>
+										<button
+											type="button"
+											class="absolute inset-0"
+											aria-label="Lihat pratinjau foto {idx + 1}"
+											onclick={() => (activePreviewIndex = idx)}
+										></button>
 										{#if idx === 0}
 											<div class="absolute top-1 left-1">
 												<span class="badge badge-ink !px-1 !py-0.5 !text-[9px] leading-tight">
@@ -298,13 +300,13 @@
 											</div>
 										{/if}
 										<div
-											class="absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-hover:opacity-100"
+											class="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
 										>
 											{#if idx !== 0}
 												<button
 													type="button"
 													onclick={(e) => setPrimary(idx, e)}
-													class="p-1 text-paper hover:text-warn"
+													class="pointer-events-auto p-1 text-paper hover:text-warn"
 													title="Jadikan Foto Utama"
 												>
 													<Star size={14} />
@@ -313,7 +315,7 @@
 											<button
 												type="button"
 												onclick={(e) => removeImage(idx, e)}
-												class="p-1 text-paper hover:text-danger"
+												class="pointer-events-auto p-1 text-paper hover:text-danger"
 												title="Hapus foto ini"
 											>
 												<Trash2 size={14} />

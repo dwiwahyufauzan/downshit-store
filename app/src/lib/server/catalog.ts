@@ -19,6 +19,7 @@ import { getSizes } from './sizes';
 import { getSettings } from './settings';
 import { compareSizes } from '#lib/utils/sizes';
 import { effectiveBundleStock } from '#lib/utils/bundle';
+import { attachPromos, effectivePriceSql } from './promos';
 
 /* ---------------------------------------------------------------- daftar produk */
 
@@ -35,11 +36,12 @@ export type CatalogParams = {
 	ukuran: string;
 };
 
-const orderFor = (sort: string) =>
+// urut harga & filter harga memakai HARGA YANG BERLAKU (setelah promo), bukan harga normal
+const orderFor = (sort: string, now: Date) =>
 	sort === 'termurah'
-		? asc(products.price)
+		? asc(effectivePriceSql(now))
 		: sort === 'termahal'
-			? desc(products.price)
+			? desc(effectivePriceSql(now))
 			: sort === 'terlaris'
 				? desc(soldOf(products.id))
 				: sort === 'rating'
@@ -51,8 +53,9 @@ export async function listCatalog(p: CatalogParams) {
 	const conditions = [eq(products.isActive, true), isNull(products.deletedAt)];
 	if (p.q) conditions.push(contains(products.name, p.q));
 	if (p.cat) conditions.push(eq(categories.slug, p.cat));
-	if (p.min !== null) conditions.push(gte(products.price, p.min));
-	if (p.max !== null) conditions.push(lte(products.price, p.max));
+	const now = new Date();
+	if (p.min !== null) conditions.push(gte(effectivePriceSql(now), p.min));
+	if (p.max !== null) conditions.push(lte(effectivePriceSql(now), p.max));
 	if (p.ukuran) {
 		// hanya produk yang ukuran tersebut MASIH ADA stoknya
 		conditions.push(
@@ -88,7 +91,7 @@ export async function listCatalog(p: CatalogParams) {
 			.leftJoin(categories, eq(categories.id, products.categoryId))
 			.where(where)
 			// id sebagai penentu kedua: nilai urut yang sama tidak boleh membuat produk dobel/terlewat antar halaman
-			.orderBy(orderFor(p.sort), desc(products.id))
+			.orderBy(orderFor(p.sort, now), desc(products.id))
 			.limit(p.perPage)
 			.offset((p.page - 1) * p.perPage),
 		db
@@ -112,7 +115,7 @@ export async function listCatalog(p: CatalogParams) {
 	// Rating & jumlah ulasan untuk kartu produk
 	const stats = getProductStats(items.map((i) => i.id));
 	return {
-		items: items.map((i) => ({
+		items: attachPromos(db, items, now).map((i) => ({
 			...i,
 			rating: stats.get(i.id)?.rating ?? null,
 			reviewCount: stats.get(i.id)?.reviewCount ?? 0,
@@ -147,7 +150,7 @@ export async function findActiveProductBySlug(slug: string) {
 		.leftJoin(categories, eq(categories.id, products.categoryId))
 		.where(and(eq(products.slug, slug), eq(products.isActive, true), isNull(products.deletedAt)))
 		.limit(1);
-	return prod ?? null;
+	return prod ? attachPromos(db, [prod])[0] : null;
 }
 
 /** Paket bundling aktif yang menyertakan produk ini. */

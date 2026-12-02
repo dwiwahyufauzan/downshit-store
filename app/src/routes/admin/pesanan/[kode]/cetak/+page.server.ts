@@ -42,6 +42,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			shippingService: order.shippingService,
 			discount: order.discount,
 			voucherCode: order.voucherCode,
+			shippingDiscount: order.shippingDiscount,
+			shippingVoucherCode: order.shippingVoucherCode,
 			total: order.total
 		},
 		items: getOrderItemsWithComponents(order.id),

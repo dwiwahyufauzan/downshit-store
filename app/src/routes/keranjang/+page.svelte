@@ -141,9 +141,22 @@
 												{item.name}
 											</a>
 										</h2>
-										<p class="price mt-1 text-sm text-smoke">{formatRupiah(item.price)} / pcs</p>
+										<p class="price mt-1 text-sm text-smoke">
+											{#if item.originalPrice}
+												<span class="text-sale">{formatRupiah(item.price)}</span>
+												<span class="price-old text-xs">{formatRupiah(item.originalPrice)}</span>
+												<span class="badge badge-sale ml-1">Promo −{item.promoPercent}%</span>
+											{:else}
+												{formatRupiah(item.price)}
+											{/if}
+											/ pcs
+										</p>
 										{#if !item.voucherEligible}
-											<p class="mt-1 text-xs text-smoke">Tidak berlaku voucher</p>
+											<p class="mt-1 text-xs text-smoke">
+												{item.originalPrice
+													? 'Harga promo · tidak ikut voucher diskon'
+													: 'Tidak berlaku voucher diskon'}
+											</p>
 										{/if}
 										{#if item.sizeParts.length > 0}
 											<p class="mt-1 text-xs font-semibold tracking-[0.08em] uppercase">
@@ -256,6 +269,27 @@
 						</dt>
 						<dd class="price">{formatRupiah(data.shippingCost)}</dd>
 					</div>
+					{#if data.voucherPreview.items}
+						<div class="flex items-center justify-between gap-4" data-testid="cart-voucher-items">
+							<dt class="text-smoke">
+								{data.voucherPreview.items.title}
+								<span class="block text-xs">{data.voucherPreview.items.code} · otomatis</span>
+							</dt>
+							<dd class="price">−{formatRupiah(data.voucherPreview.items.discount)}</dd>
+						</div>
+					{/if}
+					{#if data.voucherPreview.shipping}
+						<div
+							class="flex items-center justify-between gap-4"
+							data-testid="cart-voucher-shipping"
+						>
+							<dt class="text-smoke">
+								{data.voucherPreview.shipping.title}
+								<span class="block text-xs">{data.voucherPreview.shipping.code} · otomatis</span>
+							</dt>
+							<dd class="price">−{formatRupiah(data.voucherPreview.shipping.discount)}</dd>
+						</div>
+					{/if}
 				</dl>
 
 				<div class="divider mt-5 flex items-baseline justify-between gap-4 pt-5">

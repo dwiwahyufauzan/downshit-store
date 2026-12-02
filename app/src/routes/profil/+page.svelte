@@ -25,6 +25,18 @@
 <div class="container-shop py-6 sm:py-8">
 	<PageHeader title="Pengaturan akun" meta={data.profile.email} />
 
+	<!-- Pintasan ke halaman akun lainnya -->
+	<nav class="mt-5 flex flex-wrap gap-2" aria-label="Pintasan akun">
+		<a href="/profil/voucher" class="chip" data-testid="link-voucher-saya">
+			Voucher saya{#if data.activeVouchers > 0}
+				<span
+					class="ml-1.5 bg-ink px-1.5 text-[10px] text-paper"
+					aria-label="{data.activeVouchers} aktif">{data.activeVouchers}</span
+				>{/if}
+		</a>
+		<a href="/profil/sesi" class="chip">Sesi login</a>
+	</nav>
+
 	{#if mustChange && !form?.passwordSuccess}
 		<div class="mt-6">
 			<Alert

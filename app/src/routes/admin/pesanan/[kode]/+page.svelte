@@ -403,6 +403,12 @@
 						<span>Ongkos Kirim{o.shippingService ? ` · ${o.shippingService}` : ' Flat'}</span>
 						<span class="price text-ink">{formatRupiah(o.shippingCost)}</span>
 					</div>
+					{#if o.shippingDiscount > 0}
+						<div class="flex justify-between text-smoke">
+							<span>Voucher ongkir {o.shippingVoucherCode}</span>
+							<span class="price text-ink">−{formatRupiah(o.shippingDiscount)}</span>
+						</div>
+					{/if}
 					<div class="flex justify-between border-t border-ink pt-3 font-bold">
 						<span class="tracking-[0.12em] uppercase">Total Tagihan</span>
 						<span class="price text-lg">{formatRupiah(o.total)}</span>

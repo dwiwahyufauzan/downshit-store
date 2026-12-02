@@ -113,6 +113,8 @@ CREATE TABLE `orders` (
 	`shipping_cost` integer DEFAULT 0 NOT NULL,
 	`discount` integer DEFAULT 0 NOT NULL,
 	`voucher_code` text,
+	`shipping_discount` integer DEFAULT 0 NOT NULL,
+	`shipping_voucher_code` text,
 	`total` integer NOT NULL,
 	`recipient_name` text NOT NULL,
 	`recipient_phone` text NOT NULL,
@@ -196,6 +198,20 @@ CREATE TABLE `product_images` (
 );
 
 CREATE INDEX `idx_product_images_product` ON `product_images` (`product_id`);
+CREATE TABLE `product_promos` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`product_id` integer NOT NULL,
+	`type` text NOT NULL,
+	`value` integer NOT NULL,
+	`starts_at` text,
+	`ends_at` text,
+	`is_active` integer DEFAULT true NOT NULL,
+	`created_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	`updated_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	FOREIGN KEY (`product_id`) REFERENCES `products`(`id`) ON UPDATE no action ON DELETE cascade
+);
+
+CREATE UNIQUE INDEX `uq_product_promo_product` ON `product_promos` (`product_id`);
 CREATE TABLE `product_sizes` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`product_id` integer NOT NULL,
@@ -389,8 +405,26 @@ CREATE TABLE `voucher_redemptions` (
 	FOREIGN KEY (`order_id`) REFERENCES `orders`(`id`) ON UPDATE no action ON DELETE cascade
 );
 
-CREATE UNIQUE INDEX `uq_redemption_order` ON `voucher_redemptions` (`order_id`);
+CREATE UNIQUE INDEX `uq_redemption_order_voucher` ON `voucher_redemptions` (`order_id`,`voucher_id`);
+CREATE INDEX `idx_redemption_order` ON `voucher_redemptions` (`order_id`);
 CREATE INDEX `idx_redemption_voucher_user` ON `voucher_redemptions` (`voucher_id`,`user_id`);
+CREATE TABLE `voucher_rules` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`name` text NOT NULL,
+	`kind` text NOT NULL,
+	`threshold_amount` integer,
+	`repeat` integer DEFAULT false NOT NULL,
+	`type` text NOT NULL,
+	`value` integer NOT NULL,
+	`min_subtotal` integer DEFAULT 0 NOT NULL,
+	`max_discount` integer,
+	`valid_days` integer DEFAULT 30 NOT NULL,
+	`is_active` integer DEFAULT true NOT NULL,
+	`created_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	`updated_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL
+);
+
+CREATE INDEX `idx_voucher_rules_kind` ON `voucher_rules` (`kind`,`is_active`);
 CREATE TABLE `vouchers` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`code` text NOT NULL,
@@ -406,11 +440,20 @@ CREATE TABLE `vouchers` (
 	`per_user_limit` integer DEFAULT 1 NOT NULL,
 	`is_active` integer DEFAULT true NOT NULL,
 	`show_on_home` integer DEFAULT false NOT NULL,
+	`kind` text DEFAULT 'discount' NOT NULL,
+	`auto_apply` integer DEFAULT false NOT NULL,
+	`owner_user_id` integer,
+	`rule_id` integer,
+	`milestone` integer,
 	`created_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
-	`updated_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL
+	`updated_at` text DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	FOREIGN KEY (`owner_user_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`rule_id`) REFERENCES `voucher_rules`(`id`) ON UPDATE no action ON DELETE restrict
 );
 
 CREATE UNIQUE INDEX `uq_vouchers_code` ON `vouchers` (`code`);
+CREATE UNIQUE INDEX `uq_voucher_grant` ON `vouchers` (`rule_id`,`owner_user_id`,`milestone`);
+CREATE INDEX `idx_vouchers_owner` ON `vouchers` (`owner_user_id`);
 CREATE TABLE `wishlists` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`user_id` integer NOT NULL,

@@ -75,6 +75,12 @@
 			</dt>
 			<dd class="price">{formatRupiah(order.shippingCost)}</dd>
 		</div>
+		{#if order.shippingDiscount > 0}
+			<div class="flex items-center justify-between gap-4">
+				<dt class="text-smoke">Voucher ongkir {order.shippingVoucherCode}</dt>
+				<dd class="price">−{formatRupiah(order.shippingDiscount)}</dd>
+			</div>
+		{/if}
 		<div class="divider flex items-baseline justify-between gap-4 pt-3">
 			<dt class="text-xs font-bold tracking-[0.14em] uppercase">Total pembayaran</dt>
 			<dd class="price text-xl">{formatRupiah(order.total)}</dd>
