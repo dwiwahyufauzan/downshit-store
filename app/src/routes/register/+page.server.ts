@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { users } from '#lib/server/db/schema';
 import { createSession, hashPassword, homeFor } from '#lib/server/auth';
+import { claimableWelcomeRules } from '#lib/server/personal-vouchers';
 import { registerSchema } from '#lib/schemas/auth';
 import { logActivity } from '#lib/server/activity';
 import { clientIp, rateLimit } from '#lib/server/rate-limit';
@@ -103,6 +104,9 @@ export const actions: Actions = {
 
 		await createSession(newUser.id, cookies);
 
-		redirect(303, '/produk');
+		// Pengguna baru diarahkan ke halaman voucher bila ada voucher selamat datang yang bisa diklaim
+		const hasWelcome = claimableWelcomeRules(db, newUser.id).length > 0;
+
+		redirect(303, hasWelcome ? '/profil/voucher?baru=1' : '/produk');
 	}
 };

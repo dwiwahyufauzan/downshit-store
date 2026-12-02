@@ -9,7 +9,7 @@
 	import Seo from '#lib/components/Seo.svelte';
 	import ProductShelf from '#lib/components/ProductShelf.svelte';
 	import Stars from '#lib/components/Stars.svelte';
-	import { formatRupiah } from '#lib/utils/format';
+	import { formatDate, formatRupiah } from '#lib/utils/format';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Bell from '@lucide/svelte/icons/bell';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
@@ -42,7 +42,7 @@
 
 	const seoDescription = $derived(
 		p.description?.slice(0, 160) ||
-			`Beli ${p.name} harga ${formatRupiah(p.price)} di Store Downshit.`
+			`Beli ${p.name} harga ${formatRupiah(p.promoPrice ?? p.price)} di Store Downshit.`
 	);
 
 	// Galeri gambar produk
@@ -85,7 +85,7 @@
 	<meta
 		name="description"
 		content={p.description?.slice(0, 160) ||
-			`Beli ${p.name} harga ${formatRupiah(p.price)} di Store Downshit.`}
+			`Beli ${p.name} harga ${formatRupiah(p.promoPrice ?? p.price)} di Store Downshit.`}
 	/>
 </svelte:head>
 <Seo
@@ -213,7 +213,18 @@
 			{/if}
 
 			<div class="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
-				<p class="price text-2xl">{formatRupiah(p.price)}</p>
+				{#if p.promoPrice !== null && p.promoPrice < p.price}
+					<p class="price text-2xl text-sale" data-testid="promo-price">
+						{formatRupiah(p.promoPrice)}
+					</p>
+					<p class="price-old text-base" data-testid="normal-price">{formatRupiah(p.price)}</p>
+					<span class="badge badge-sale">Promo −{p.promoPercent}%</span>
+					{#if p.promoEndsAt}
+						<p class="w-full text-xs text-smoke">Promo sampai {formatDate(p.promoEndsAt)}</p>
+					{/if}
+				{:else}
+					<p class="price text-2xl">{formatRupiah(p.price)}</p>
+				{/if}
 				{#if !p.voucherEligible}
 					<p class="mt-1 text-xs font-bold tracking-[0.08em] text-smoke uppercase">
 						Produk eksklusif · tidak berlaku voucher

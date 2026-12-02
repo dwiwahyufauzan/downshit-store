@@ -152,8 +152,10 @@ export async function startOnlinePayment(
 			price: l.unitPrice,
 			quantity: l.quantity
 		}));
-		if (o.shippingCost > 0)
-			items.push({ name: 'Ongkos kirim', price: o.shippingCost, quantity: 1 });
+		// ongkos kirim yang ditagihkan = ongkir − voucher ongkir (gratis ongkir → baris tidak dikirim)
+		const shippingCharged = o.shippingCost - o.shippingDiscount;
+		if (shippingCharged > 0)
+			items.push({ name: 'Ongkos kirim', price: shippingCharged, quantity: 1 });
 		// Midtrans menolak transaksi bila jumlah item_details ≠ gross_amount: potongan voucher ikut dikirim (harga negatif)
 		if (o.discount > 0) items.push({ name: 'Diskon voucher', price: -o.discount, quantity: 1 });
 

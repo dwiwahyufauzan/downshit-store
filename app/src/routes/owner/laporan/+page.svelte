@@ -148,7 +148,10 @@
 					>
 						{formatRupiah(data.summary.shipping)}
 					</p>
-					<span class="mt-1 block text-[11px] text-smoke">Biaya kurir ekspedisi</span>
+					<span class="mt-1 block text-[11px] text-smoke">
+						Ditagihkan ke pelanggan{#if data.summary.shippingDiscount > 0}
+							· subsidi voucher ongkir {formatRupiah(data.summary.shippingDiscount)}{/if}
+					</span>
 				</div>
 
 				<div class="border-r border-b border-line p-4">
@@ -195,7 +198,13 @@
 						Total kuantitas barang dan nilai penjualan yang dihasilkan.
 					</p>
 
-					<div class="table-wrap mt-4">
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+					<div
+						tabindex="0"
+						role="region"
+						aria-label="Tabel data (geser untuk melihat kolom lain)"
+						class="table-wrap mt-4"
+					>
 						<table class="data-table">
 							<thead>
 								<tr>
@@ -288,7 +297,13 @@
 					<h2 class="panel-title">Daftar transaksi pesanan ({data.total} data)</h2>
 				</div>
 
-				<div class="table-wrap border-0">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					tabindex="0"
+					role="region"
+					aria-label="Tabel data (geser untuk melihat kolom lain)"
+					class="table-wrap border-0"
+				>
 					<table class="data-table">
 						<thead>
 							<tr>

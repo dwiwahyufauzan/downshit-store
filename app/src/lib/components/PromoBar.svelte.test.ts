@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount } from 'svelte';
 import PromoBar from './PromoBar.svelte';
 import { promoBar } from '#lib/stores/promo-bar.svelte';
@@ -80,5 +80,55 @@ describe('PromoBar', () => {
 		expect(document.querySelector('[data-testid="promo-code"]')?.textContent).toBe('HEMAT10');
 		click(document.querySelector('[aria-label="Tampilkan promo 2"]'));
 		expect(document.querySelector('[data-testid="promo-code"]')?.textContent).toBe('ONGKIR');
+	});
+
+	describe('masa berlaku habis saat halaman masih terbuka', () => {
+		afterEach(() => vi.useRealTimers());
+		const dots = () => document.querySelectorAll('[aria-label^="Tampilkan promo"]').length;
+		const plus = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+
+		it('promo yang berakhir hilang dari banner tanpa memuat ulang; sisanya tetap tampil', () => {
+			vi.useFakeTimers({ now: NOW });
+			mount(PromoBar, {
+				target: document.body,
+				props: {
+					promos: [
+						promo({ code: 'SEBENTAR', endsAt: plus(20_000) }),
+						promo({ code: 'LAMA', endsAt: plus(3_600_000) })
+					],
+					now: NOW
+				}
+			});
+			flushSync();
+			expect(dots()).toBe(2);
+
+			vi.advanceTimersByTime(30_000);
+			flushSync();
+			expect(dots()).toBe(0); // tinggal satu promo
+			expect(document.querySelector('[data-testid="promo-code"]')?.textContent).toBe('LAMA');
+		});
+
+		it('semua promo berakhir → banner hilang seluruhnya; promo tanpa batas waktu tidak pernah hilang', () => {
+			vi.useFakeTimers({ now: NOW });
+			mount(PromoBar, {
+				target: document.body,
+				props: { promos: [promo({ endsAt: plus(20_000) })], now: NOW }
+			});
+			flushSync();
+			expect(bar()).not.toBeNull();
+			vi.advanceTimersByTime(30_000);
+			flushSync();
+			expect(bar()).toBeNull();
+
+			document.body.innerHTML = '';
+			mount(PromoBar, {
+				target: document.body,
+				props: { promos: [promo({ endsAt: null })], now: NOW }
+			});
+			flushSync();
+			vi.advanceTimersByTime(3_600_000);
+			flushSync();
+			expect(bar()).not.toBeNull();
+		});
 	});
 });

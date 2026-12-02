@@ -57,7 +57,13 @@
 </script>
 
 <figure class="w-full text-smoke">
-	<div class="overflow-x-auto">
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+	<div
+		class="overflow-x-auto"
+		tabindex="0"
+		role="region"
+		aria-label="{title} (geser untuk melihat semua periode)"
+	>
 		<svg viewBox="0 0 {W} {height}" role="img" aria-label={summary} class="w-full min-w-[30rem]">
 			<title>{title}</title>
 			{#each ticks as t (t.v)}
@@ -134,7 +140,13 @@
 		<summary class="cursor-pointer font-semibold tracking-wide uppercase hover:text-ink">
 			Lihat rincian data dalam tabel
 		</summary>
-		<div class="table-wrap mt-2 max-h-72 overflow-y-auto">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div
+			tabindex="0"
+			role="region"
+			aria-label="Tabel data (geser untuk melihat kolom lain)"
+			class="table-wrap mt-2 max-h-72 overflow-y-auto"
+		>
 			<table class="data-table">
 				<thead>
 					<tr>

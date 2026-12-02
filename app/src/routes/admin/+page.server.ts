@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, gt, gte, isNull, lte } from 'drizzle-orm';
 import { db } from '#lib/server/db';
-import { orders, products, users } from '#lib/server/db/schema';
+import { orders, products, users, voucherRules } from '#lib/server/db/schema';
 import { requireRole } from '#lib/server/guards';
 import { bankConfigured, getSettings } from '#lib/server/settings';
 import { getSizesFor } from '#lib/server/sizes';
@@ -101,6 +101,12 @@ export const load = async ({ locals }) => {
 		recent,
 		lowest: lowestWithSizes,
 		lowStock,
+		// tanpa aturan selamat datang yang aktif, pengguna baru tidak punya voucher untuk diklaim
+		noWelcomeRule: !db
+			.select({ id: voucherRules.id })
+			.from(voucherRules)
+			.where(and(eq(voucherRules.kind, 'welcome'), eq(voucherRules.isActive, true)))
+			.get(),
 		// rekening transfer belum diisi → pelanggan tidak punya tujuan transfer (peringatan di dashboard)
 		bankMissing: cfg.payTransfer && !bankConfigured(cfg)
 	};

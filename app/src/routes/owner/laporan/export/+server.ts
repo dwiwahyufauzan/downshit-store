@@ -16,7 +16,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	const sep = url.searchParams.get('pemisah') === 'koma' ? ',' : ';';
 
 	const { rows } = await salesList(r.from, r.to, status);
-	const sum = (k: 'subtotal' | 'discount' | 'shipping' | 'total') =>
+	const sum = (k: 'subtotal' | 'discount' | 'shipping' | 'shippingDiscount' | 'total') =>
 		rows.reduce((s, x) => s + x[k], 0);
 
 	const csv = toCsv(
@@ -29,7 +29,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				'Subtotal (Barang)',
 				'Diskon Voucher',
 				'Pendapatan (Subtotal - Diskon)',
-				'Ongkir',
+				'Ongkir (Ditagihkan)',
+				'Subsidi Voucher Ongkir',
 				'Total (Omzet)'
 			],
 			...rows.map((x) => [
@@ -41,6 +42,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				x.discount,
 				x.subtotal - x.discount,
 				x.shipping,
+				x.shippingDiscount,
 				x.total
 			]),
 			[
@@ -52,6 +54,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 				sum('discount'),
 				sum('subtotal') - sum('discount'),
 				sum('shipping'),
+				sum('shippingDiscount'),
 				sum('total')
 			]
 		],

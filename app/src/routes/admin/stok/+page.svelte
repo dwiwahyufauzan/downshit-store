@@ -248,7 +248,13 @@
 		<!-- Tabel Stok Produk -->
 		<section class="mt-8 space-y-3">
 			<h2 class="panel-title">Daftar Stok Produk Fisik</h2>
-			<div class="table-wrap">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				tabindex="0"
+				role="region"
+				aria-label="Tabel data (geser untuk melihat kolom lain)"
+				class="table-wrap"
+			>
 				<table class="data-table">
 					<thead>
 						<tr>
@@ -322,7 +328,13 @@
 				Kuota = batas jual paket yang ditetapkan admin. Stok efektif yang bisa dibeli konsumen =
 				min(kuota, stok komponen ÷ jumlah per paket).
 			</p>
-			<div class="table-wrap">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				tabindex="0"
+				role="region"
+				aria-label="Tabel data (geser untuk melihat kolom lain)"
+				class="table-wrap"
+			>
 				<table class="data-table">
 					<thead>
 						<tr>
@@ -414,7 +426,13 @@
 				</form>
 			</div>
 
-			<div class="table-wrap">
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				tabindex="0"
+				role="region"
+				aria-label="Tabel data (geser untuk melihat kolom lain)"
+				class="table-wrap"
+			>
 				<table class="data-table">
 					<thead>
 						<tr>

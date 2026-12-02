@@ -6,6 +6,7 @@
 	import HeroTrain from '#lib/components/home/HeroTrain.svelte';
 	import LatestProducts from '#lib/components/home/LatestProducts.svelte';
 	import ModelAlbum from '#lib/components/home/ModelAlbum.svelte';
+	import PromoShowcase from '#lib/components/home/PromoShowcase.svelte';
 	import StoreContact from '#lib/components/home/StoreContact.svelte';
 	import type { PageProps } from './$types';
 
@@ -26,6 +27,9 @@
 
 <!-- Hero: Gerbong Kereta Berjalan Halus (Continuous Train Conveyor) -->
 <HeroTrain />
+
+<!-- Promo: voucher + produk diskon -->
+<PromoShowcase vouchers={data.promos} products={data.promoProducts} />
 
 <!-- Produk terbaru -->
 <LatestProducts products={data.products} />

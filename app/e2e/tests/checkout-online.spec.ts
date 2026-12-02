@@ -42,10 +42,9 @@ test('daftar → keranjang (centang sebagian) → checkout QRIS + voucher → ki
 	await page.locator('#recipientPhone').fill('081234567890');
 	await fillAddress(page);
 
-	// voucher dari banner (E2E10 = 10% dari Rp 99.000 = Rp 9.900)
-	await page.locator('#voucher-input').fill('e2e10');
-	await page.getByRole('button', { name: 'Pakai', exact: true }).click();
-	await expect(page.getByText(/hemat Rp\s?9\.900/)).toBeVisible();
+	// voucher event E2E10 (10% dari Rp 99.000 = Rp 9.900) terpasang OTOMATIS tanpa mengetik kode
+	await expect(page.getByTestId('voucher-summary')).toContainText('E2E10');
+	await expect(page.getByTestId('voucher-summary')).toContainText(/hemat Rp\s?9\.900/);
 
 	await page.locator('label', { hasText: 'QRIS' }).first().click();
 	await page.getByRole('button', { name: /Buat pesanan/ }).click();

@@ -26,6 +26,7 @@ export const voucherSchema = z
 			.toUpperCase()
 			.regex(/^[A-Z0-9_-]{3,20}$/, 'Kode 3–20 karakter: huruf, angka, strip, atau garis bawah'),
 		description: optionalText('Keterangan', 200),
+		kind: z.enum(['discount', 'shipping'], { error: 'Pilih jenis voucher' }).default('discount'),
 		type: z.enum(['percent', 'fixed'], { error: 'Pilih jenis potongan' }),
 		value: intField('Nilai potongan', { min: 1, max: 100_000_000 }),
 		minSubtotal: intField('Minimal belanja', { min: 0, max: 100_000_000 }),
@@ -35,7 +36,8 @@ export const voucherSchema = z
 		usageLimit: optionalInt('Kuota total', 1_000_000),
 		perUserLimit: intField('Batas per pelanggan', { min: 1, max: 100 }),
 		isActive: toggle,
-		showOnHome: toggle
+		showOnHome: toggle,
+		autoApply: toggle
 	})
 	.superRefine((d, ctx) => {
 		if (d.type === 'percent' && d.value > 100) {

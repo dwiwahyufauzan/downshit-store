@@ -45,8 +45,8 @@ db.transaction(() => {
 
 	// voucher yang tampil di banner beranda
 	db.prepare(
-		`INSERT INTO vouchers (code, description, type, value, min_subtotal, max_discount, usage_limit, per_user_limit, is_active, show_on_home)
-		 VALUES ('E2E10', 'Diskon uji E2E', 'percent', 10, 50000, 20000, 5, 1, 1, 1)`
+		`INSERT INTO vouchers (code, description, type, value, min_subtotal, max_discount, usage_limit, per_user_limit, is_active, show_on_home, auto_apply)
+		 VALUES ('E2E10', 'Diskon uji E2E', 'percent', 10, 50000, 20000, 500, 1, 1, 1, 1)`
 	).run();
 })();
 

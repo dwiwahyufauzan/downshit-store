@@ -42,6 +42,7 @@ import {
 	orders,
 	productSizes,
 	products,
+	voucherRules,
 	purchaseItems,
 	purchases,
 	sessions,
@@ -536,6 +537,23 @@ describe('stok menipis memperhitungkan ukuran (dashboard & filter)', () => {
 			metrics: { empty: number; low: number; sizeAlert: number };
 		};
 		expect(d.metrics).toMatchObject({ empty: 0, low: 1, sizeAlert: 1 }); // low = B, sizeAlert = A
+	});
+
+	it('peringatan: tanpa aturan voucher selamat datang yang aktif, dashboard memberi tahu admin', async () => {
+		const load = async () =>
+			(await adminDashboard.load({ locals: U(adminId, 'admin') } as never)) as {
+				noWelcomeRule: boolean;
+			};
+		expect((await load()).noWelcomeRule).toBe(true);
+		const rule = db
+			.insert(voucherRules)
+			.values({ name: 'Selamat datang', kind: 'welcome', type: 'percent', value: 10 })
+			.returning()
+			.get();
+		expect((await load()).noWelcomeRule).toBe(false);
+		db.update(voucherRules).set({ isActive: false }).where(eq(voucherRules.id, rule.id)).run();
+		expect((await load()).noWelcomeRule).toBe(true);
+		db.delete(voucherRules).run();
 	});
 
 	it('tanpa ukuran bermasalah, sizeAlert = 0 dan tidak menggandakan hitungan', async () => {

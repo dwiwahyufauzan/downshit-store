@@ -32,7 +32,8 @@ import { OrderError } from './order-error';
 import { cancelTransaction } from './midtrans';
 import { syncPendingForOrder } from './gateway-payments';
 import { notifyOrder } from './notifications';
-import { checkVoucher, redeemVoucher, releaseVoucher } from './vouchers';
+import { planVouchers, redeemVoucher, releaseVoucher } from './vouchers';
+import { getLivePromos } from './promos';
 
 export { OrderError };
 
@@ -47,8 +48,12 @@ type ShippingInfo = {
 	addressParts?: AddressParts;
 	/** Kode desa/kelurahan (Kemendagri) tujuan; ikut disimpan ke pesanan dan (bila diminta) profil */
 	villageCode?: string | null;
-	/** Kode voucher yang dipakai; divalidasi ulang & kuotanya diambil di dalam transaksi pesanan */
+	/** Kode voucher yang dipakai (satu); divalidasi ulang & kuotanya diambil di dalam transaksi pesanan */
 	voucherCode?: string;
+	/** Kode voucher pilihan pelanggan: maks. satu diskon barang + satu ongkir (menggantikan `voucherCode`) */
+	voucherCodes?: string[];
+	/** Kelompok yang dipilihkan voucher OTOMATIS bila pelanggan tidak memilih. Tanpa ini: tanpa pemilihan otomatis. */
+	autoVouchers?: { items?: boolean; shipping?: boolean };
 	/** Layanan kirim terpilih (harga sudah dihitung ulang server). Tanpa ini: ongkir flat pengaturan toko */
 	shipping?: { cost: number; service: string | null; etd: string | null };
 };
@@ -141,16 +146,19 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 					);
 				}
 
-				const lineSubtotal = p.price * ln.quantity;
+				// harga promo yang sedang berlaku dikunci ke pesanan (snapshot); produk promo tidak ikut voucher diskon
+				const promo = getLivePromos(tx, [p.id]).get(p.id);
+				const unitPrice = promo?.promoPrice ?? p.price;
+				const lineSubtotal = unitPrice * ln.quantity;
 				subtotal += lineSubtotal;
-				if (p.voucherEligible) voucherBase += lineSubtotal;
+				if (p.voucherEligible && !promo) voucherBase += lineSubtotal;
 				tx.insert(orderItems)
 					.values({
 						orderId,
 						itemType: 'product',
 						productId: p.id,
 						itemName: p.name,
-						unitPrice: p.price,
+						unitPrice,
 						quantity: ln.quantity,
 						subtotal: lineSubtotal,
 						size: ln.size
@@ -220,20 +228,33 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 			}
 		}
 
-		let discount = 0;
-		let appliedCode: string | null = null;
-		if (ship.voucherCode) {
-			const chk = checkVoucher(tx, ship.voucherCode, userId, voucherBase, new Date(), subtotal);
-			if (!chk.ok) throw new OrderError(chk.message);
-			if (!redeemVoucher(tx, chk.voucher.id, userId, orderId)) {
+		// Voucher: maks. satu diskon barang + satu ongkir. Rencananya dihitung dengan fungsi yang SAMA dengan pratinjau
+		// checkout, lalu kuota tiap voucher diambil atomik di sini (gagal = seluruh pesanan dibatalkan).
+		const codes = ship.voucherCodes ?? (ship.voucherCode ? [ship.voucherCode] : []);
+		const plan = planVouchers(
+			tx,
+			userId,
+			{ eligibleSubtotal: voucherBase, cartSubtotal: subtotal, shippingCost },
+			{ codes, auto: ship.autoVouchers ?? { items: false, shipping: false } }
+		);
+		if (plan.error) throw new OrderError(plan.error);
+		for (const picked of [plan.items, plan.shipping]) {
+			if (picked && !redeemVoucher(tx, picked.voucher.id, userId, orderId)) {
 				throw new OrderError('Kuota voucher ini baru saja habis.');
 			}
-			discount = chk.discount;
-			appliedCode = chk.voucher.code;
 		}
-		const total = subtotal - discount + shippingCost;
+		const discount = plan.items?.discount ?? 0;
+		const shippingDiscount = plan.shipping?.discount ?? 0;
+		const total = subtotal - discount + shippingCost - shippingDiscount;
 		tx.update(orders)
-			.set({ subtotal, total, discount, voucherCode: appliedCode })
+			.set({
+				subtotal,
+				total,
+				discount,
+				voucherCode: plan.items?.voucher.code ?? null,
+				shippingDiscount,
+				shippingVoucherCode: plan.shipping?.voucher.code ?? null
+			})
 			.where(eq(orders.id, orderId))
 			.run();
 		// BR-20: TIDAK ada baris payments di sini; satu baris dibuat per unggahan bukti (order-flow)

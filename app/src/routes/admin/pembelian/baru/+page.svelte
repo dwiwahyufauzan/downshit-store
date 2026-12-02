@@ -136,7 +136,10 @@
 					<fieldset class="sm:col-span-2">
 						<legend class="label">Status barang</legend>
 						<div class="flex flex-wrap gap-2">
-							<label class="chip cursor-pointer" class:chip-on={status === 'diterima'}>
+							<label
+								class="chip !shrink cursor-pointer !leading-snug !whitespace-normal"
+								class:chip-on={status === 'diterima'}
+							>
 								<input
 									type="radio"
 									name="status"
@@ -146,7 +149,10 @@
 								/>
 								Sudah diterima (stok langsung bertambah)
 							</label>
-							<label class="chip cursor-pointer" class:chip-on={status === 'dipesan'}>
+							<label
+								class="chip !shrink cursor-pointer !leading-snug !whitespace-normal"
+								class:chip-on={status === 'dipesan'}
+							>
 								<input
 									type="radio"
 									name="status"

@@ -16,9 +16,26 @@ Website e-commerce streetwear lokal (Subang) untuk skripsi. Tiga peran: **konsum
 - Akun: daftar/login, **lupa password lewat email**, kelola sesi, notifikasi status pesanan (email + WhatsApp).
 - **Banner promo** di beranda untuk voucher yang ditampilkan admin.
 
-**Voucher**: berlaku hanya untuk produk satuan. Paket bundling tidak pernah bisa memakai voucher, dan produk bisa
-ditandai **eksklusif** (kotak "Boleh memakai voucher" di form produk) agar harganya tidak ikut dipotong. Potongan
-dan minimal belanja dihitung dari subtotal produk yang berhak saja.
+**Voucher** (dropdown di checkout, tanpa mengetik kode): dua kategori, **Gratis ongkir** (potongan/gratis ongkos kirim,
+berlaku untuk seluruh isi keranjang) dan **Voucher event** (diskon barang). Voucher event bertanda "pasang otomatis" muncul
+di dropdown dan yang paling hemat sudah terpilih; pelanggan bisa mengganti atau melepasnya. Satu pesanan memakai maksimal
+satu voucher diskon + satu voucher ongkir (boleh digabung). Voucher diskon hanya untuk produk satuan: paket bundling,
+produk **eksklusif** ("Boleh memakai voucher" mati), dan produk **promo** tidak ikut dipotong. Tiap voucher punya kuota
+total, batas per pelanggan (bawaan 1: yang sudah memakainya tidak bisa memakainya lagi, kembali bila pesanan dibatalkan),
+dan masa berlaku; bila ditandai "Tampilkan di banner beranda" ia **hilang otomatis dari banner** saat batasnya tercapai.
+
+**Promo produk** (Admin > Promo produk): masukkan satu atau banyak produk sekaligus lewat kartu produk (potongan persen atau
+nominal, periode opsional). Di katalog, detail, dan keranjang tampil harga promo dengan harga normal dicoret; harga promo
+dikunci saat pesanan dibuat. Paket bundling dan produk isinya tidak bisa dipromo (dan sebaliknya).
+
+**Voucher pribadi** (`/profil/voucher`, "Voucher saya"; tidak ada di dropdown dan tidak di banner: dipakai dengan **mengetik kodenya** di checkout; tidak bisa digabung dengan voucher event, voucher ongkir tetap bisa): voucher berkode unik yang hanya bisa dipakai pemiliknya, sekali
+pakai dan punya masa berlaku. _Pengguna baru_ (belum pernah berbelanja) **mengklaim sendiri** voucher selamat datang
+satu kali; _hadiah pencapaian_ diterbitkan otomatis ketika **total uang yang dibelanjakan** (nilai produk setelah diskon,
+tanpa ongkir, pada pesanan **selesai**) melewati target (sekali, atau berulang dengan **target yang makin tinggi** tiap hadiah: target 500 rb → 1,5 jt → 3 jt → 5 jt). Halaman itu juga
+menampilkan kemajuan menuju hadiah berikutnya. Aturan
+diatur admin di **Admin > Voucher pribadi** (tombol "Pasang aturan bawaan" bila belum ada). Voucher umum punya kuota
+total, batas per pelanggan, dan masa berlaku, dan bila ditandai "Tampilkan di banner beranda" akan **hilang otomatis
+dari banner** saat kuota habis, masa berlaku berakhir, atau jatah pelanggan itu terpakai.
 
 **Admin**: produk & kategori (ukuran, berat, galeri foto, status eksklusif/tanpa voucher), bundling, pembelian/restock, stok, pesanan (verifikasi
 pembayaran, resi, pembatalan), pelanggan, ulasan (moderasi), **voucher & promo**, pengaturan toko.

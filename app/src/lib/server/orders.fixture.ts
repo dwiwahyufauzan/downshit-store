@@ -25,6 +25,7 @@ import {
 	stockMovements,
 	users,
 	voucherRedemptions,
+	voucherRules,
 	vouchers
 } from './db/schema';
 import { addToCart } from './cart';
@@ -72,6 +73,7 @@ export function reset() {
 		orderItems,
 		voucherRedemptions,
 		vouchers,
+		voucherRules,
 		orders,
 		bundleItems,
 		bundles,

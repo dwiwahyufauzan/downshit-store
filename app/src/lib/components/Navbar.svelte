@@ -11,7 +11,10 @@
 	import Monitor from '@lucide/svelte/icons/monitor';
 	import Settings from '@lucide/svelte/icons/settings';
 	import Heart from '@lucide/svelte/icons/heart';
+	import Ticket from '@lucide/svelte/icons/ticket';
 	import PromoBar from './PromoBar.svelte';
+	import StaffNavIcon from './StaffNavIcon.svelte';
+	import { adminNavItems, isStaffNavActive, ownerNavItems } from '#lib/utils/staff-nav';
 	import type { PromoVoucher } from '#lib/utils/promo';
 	import type { SessionUser } from '../../app';
 
@@ -52,32 +55,19 @@
 	];
 	const isActive = (href: string) => pathname === href || pathname.startsWith(href + '/');
 
-	const adminNavLinks = [
-		{ label: 'Dashboard', href: '/admin', exact: true },
-		{ label: 'Pesanan', href: '/admin/pesanan' },
-		{ label: 'Produk', href: '/admin/produk' },
-		{ label: 'Kategori', href: '/admin/kategori' },
-		{ label: 'Bundling', href: '/admin/bundling' },
-		{ label: 'Pembelian', href: '/admin/pembelian' },
-		{ label: 'Stok', href: '/admin/stok' },
-		{ label: 'Ulasan', href: '/admin/ulasan' },
-		{ label: 'Pelanggan', href: '/admin/pelanggan' },
-		{ label: 'Pengaturan', href: '/admin/pengaturan' }
-	];
-
-	const ownerNavLinks = [
-		{ label: 'Dashboard', href: '/owner', exact: true },
-		{ label: 'Laporan penjualan', href: '/owner/laporan' },
-		{ label: 'Ringkasan stok', href: '/owner/stok' },
-		{ label: 'Log aktivitas', href: '/owner/aktivitas' }
-	];
-
+	// badge pesanan hanya ada di data layout admin (halaman lain tidak membawanya)
+	const pendingOrders = $derived.by(() => {
+		const b = (page.data as { badge?: { konfirmasi?: number; proses?: number } }).badge;
+		return (b?.konfirmasi ?? 0) + (b?.proses ?? 0);
+	});
+	// sama persis dengan sidebar desktop (StaffSidebar): satu sumber di #lib/utils/staff-nav
 	const staffNavItems = $derived(
-		user?.role === 'admin' ? adminNavLinks : user?.role === 'owner' ? ownerNavLinks : []
+		user?.role === 'admin'
+			? adminNavItems(pendingOrders)
+			: user?.role === 'owner'
+				? ownerNavItems
+				: []
 	);
-
-	const isStaffItemActive = (it: { href: string; exact?: boolean }) =>
-		it.exact ? pathname === it.href : pathname === it.href || pathname.startsWith(it.href + '/');
 
 	function submitSearch(e: SubmitEvent) {
 		e.preventDefault();
@@ -226,29 +216,32 @@
 					<!-- Navigasi halaman portal -->
 					<div class="space-y-1 py-2.5">
 						{#each staffNavItems as it (it.href)}
+							{@const active = isStaffNavActive(it, pathname)}
 							<a
 								href={it.href}
-								class="flex items-center justify-between px-3 py-2.5 text-xs font-semibold tracking-[0.14em] uppercase transition-colors {isStaffItemActive(
-									it
-								)
+								aria-current={active ? 'page' : undefined}
+								class="group flex items-center justify-between gap-3 px-3 py-2.5 text-xs font-semibold tracking-[0.14em] uppercase transition-colors {active
 									? 'bg-ink font-bold text-paper'
 									: 'text-smoke hover:bg-mist/40 hover:text-ink'}"
 								onclick={() => (menuOpen = false)}
 							>
-								<span>{it.label}</span>
+								<span class="flex min-w-0 items-center gap-2.5">
+									<StaffNavIcon href={it.href} {active} />
+									<span class="truncate">{it.label}</span>
+								</span>
+								{#if it.badge && it.badge > 0}
+									<span
+										class="shrink-0 bg-sale px-1.5 py-0.5 text-[10px] leading-none font-bold text-paper"
+									>
+										{it.badge}
+									</span>
+								{/if}
 							</a>
 						{/each}
 					</div>
 
-					<!-- Link profil & keluar -->
-					<div class="flex items-center justify-between pt-3 text-xs">
-						<a
-							href={profileHref}
-							class="flex items-center gap-1.5 font-semibold tracking-wider text-smoke uppercase hover:text-ink"
-							onclick={() => (menuOpen = false)}
-						>
-							<Settings size={14} /> Pengaturan profil
-						</a>
+					<!-- Keluar (menu profil sudah ada di daftar di atas) -->
+					<div class="flex justify-end pt-3 text-xs">
 						<form method="POST" action="/staff/logout">
 							<button
 								type="submit"
@@ -395,6 +388,15 @@
 												<Heart size={16} /> Favorit
 											</a>
 										{/if}
+										{#if user.role === 'konsumen'}
+											<a
+												href="/profil/voucher"
+												class={accountItem}
+												aria-current={pathname === '/profil/voucher' ? 'page' : undefined}
+											>
+												<Ticket size={16} /> Voucher saya
+											</a>
+										{/if}
 										<a
 											href="/profil"
 											class={accountItem}
@@ -506,6 +508,12 @@
 								class="block py-4 text-sm font-semibold tracking-[0.16em] uppercase"
 							>
 								Favorit
+							</a>
+							<a
+								href="/profil/voucher"
+								class="block py-4 text-sm font-semibold tracking-[0.16em] uppercase"
+							>
+								Voucher saya
 							</a>
 						{/if}
 						{#if !user}

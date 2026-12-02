@@ -1,5 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { db } from './db';
+import { attachPromos } from './promos';
 
 /** Produk siap tampil di kartu: rating rata-rata (null = belum ada ulasan) dan jumlah terjual. */
 export type RecProduct = {
@@ -14,7 +15,13 @@ export type RecProduct = {
 	rating: number | null;
 	reviewCount: number;
 	sold: number;
+	/** harga promo bila sedang promo (price = harga normal), selain itu null */
+	promoPrice?: number | null;
+	promoPercent?: number | null;
 };
+
+/** Menambahkan info promo yang sedang berlaku ke daftar rekomendasi. */
+const withPromo = (rows: RecProduct[]): RecProduct[] => attachPromos(db, rows);
 
 export type ProductStat = { rating: number | null; reviewCount: number; sold: number };
 
@@ -123,12 +130,14 @@ export function getProductStats(ids: number[]): Map<number, ProductStat> {
 /** Produk terlaris (jumlah terjual terbanyak), hanya yang aktif dan masih ada stok. */
 export function getBestSellers(opts: { limit?: number; excludeIds?: number[] } = {}): RecProduct[] {
 	const { limit = 4, excludeIds = [] } = opts;
-	return db
-		.all<Row>(
-			sql`${SELECT}${notIn(excludeIds)} AND COALESCE(s.sold, 0) > 0
+	return withPromo(
+		db
+			.all<Row>(
+				sql`${SELECT}${notIn(excludeIds)} AND COALESCE(s.sold, 0) > 0
 			ORDER BY sold DESC, n DESC, p.id DESC LIMIT ${limit}`
-		)
-		.map(toRec);
+			)
+			.map(toRec)
+	);
 }
 
 /**
@@ -139,15 +148,17 @@ export function getTopRated(
 	opts: { limit?: number; excludeIds?: number[]; minReviews?: number } = {}
 ): RecProduct[] {
 	const { limit = 4, excludeIds = [], minReviews = 3 } = opts;
-	return db
-		.all<Row>(
-			sql`${SELECT}${notIn(excludeIds)} AND COALESCE(r.n, 0) >= ${minReviews}
+	return withPromo(
+		db
+			.all<Row>(
+				sql`${SELECT}${notIn(excludeIds)} AND COALESCE(r.n, 0) >= ${minReviews}
 			-- prior sama dengan ratingScoreOf (4.0) agar rak "Rating tertinggi" & ?urut=rating tak berbeda urutan
 			ORDER BY (r.n * r.avg + 5 * 4.0) / (r.n + 5) DESC,
 			         r.n DESC, p.id DESC
 			LIMIT ${limit}`
-		)
-		.map(toRec);
+			)
+			.map(toRec)
+	);
 }
 
 /** Produk serupa: satu kategori, harga terdekat, lalu terlaris; kurang dari `limit` → dilengkapi terlaris. */
@@ -165,12 +176,12 @@ export function getSimilar(productId: number, limit = 4): RecProduct[] {
 						ORDER BY ABS(p.price - ${me.price}) ASC, sold DESC, p.id DESC LIMIT ${limit}`
 					)
 					.map(toRec);
-	if (same.length >= limit) return same;
+	if (same.length >= limit) return withPromo(same);
 	const fill = getBestSellers({
 		limit: limit - same.length,
 		excludeIds: [productId, ...same.map((p) => p.id)]
 	});
-	return [...same, ...fill];
+	return withPromo([...same, ...fill]);
 }
 
 /**
@@ -208,12 +219,12 @@ export function getForUser(userId: number, limit = 4): RecProduct[] {
 							(catCount.get(b.categoryId ?? 0) ?? 0) - (catCount.get(a.categoryId ?? 0) ?? 0)
 					)
 					.slice(0, limit);
-	if (mine.length >= limit) return mine;
-	return [
+	if (mine.length >= limit) return withPromo(mine);
+	return withPromo([
 		...mine,
 		...getBestSellers({
 			limit: limit - mine.length,
 			excludeIds: [...boughtIds, ...mine.map((p) => p.id)]
 		})
-	];
+	]);
 }

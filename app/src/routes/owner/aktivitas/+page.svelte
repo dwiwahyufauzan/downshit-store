@@ -198,7 +198,13 @@
 		{:else}
 			<!-- TAB 2: Transaksi pembayaran (satu baris per percobaan upload bukti) -->
 			<div class="card">
-				<div class="table-wrap border-0">
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div
+					tabindex="0"
+					role="region"
+					aria-label="Tabel data (geser untuk melihat kolom lain)"
+					class="table-wrap border-0"
+				>
 					<table class="data-table">
 						<thead>
 							<tr>

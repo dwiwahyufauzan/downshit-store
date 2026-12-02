@@ -1,6 +1,7 @@
 import { inArray } from 'drizzle-orm';
 import { db, type Tx } from './db';
 import { products } from './db/schema';
+import { productsWithCurrentPromo } from './promos';
 
 /**
  * BR-05/BR-16: komponen bundling HARUS produk aktif, `is_bundleable`, dan belum dihapus.
@@ -36,6 +37,11 @@ export function checkBundleComponents(
 	});
 	if (bad.length > 0) {
 		return `Produk berikut tidak tersedia untuk bundling (harus aktif dan diizinkan masuk paket): ${bad.map((b) => b.name).join(', ')}.`;
+	}
+	// Produk yang masih di daftar promo produk tidak boleh jadi isi paket (harga paket harus konsisten dengan harga normal)
+	const promoted = productsWithCurrentPromo(ex, productIds).filter((p) => !keepIds.includes(p.id));
+	if (promoted.length > 0) {
+		return `Produk berikut sedang masuk daftar Promo produk dan tidak bisa dimasukkan ke paket bundling: ${promoted.map((p) => p.name).join(', ')}. Keluarkan dulu dari Promo produk.`;
 	}
 	return null;
 }

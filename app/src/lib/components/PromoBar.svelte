@@ -16,20 +16,33 @@
 		now?: Date;
 	} = $props();
 
+	// Jam lokal komponen: berjalan dari `now` awal. Promo yang masa berlakunya habis saat halaman masih terbuka
+	// langsung hilang dari banner (kuota habis baru terlihat setelah halaman dimuat ulang).
+	const startedAt = Date.now();
+	// svelte-ignore state_referenced_locally
+	const baseTime = now.getTime();
+	let clock = $state(baseTime);
+	$effect(() => {
+		const t = setInterval(() => (clock = baseTime + (Date.now() - startedAt)), 15_000);
+		return () => clearInterval(t);
+	});
+	const live = $derived(promos.filter((p) => !p.endsAt || Date.parse(p.endsAt) > clock));
+
+	// tanda tangan dari SEMUA promo awal: promo yang kedaluwarsa tidak membuat banner yang ditutup muncul lagi
 	const sig = $derived(promoSignature(promos.map((p) => p.code)));
 	const closed = $derived(promoBar.closedSig === sig);
 	const hidden = $derived(closed);
 
 	let index = $state(0);
 	let paused = $state(false);
-	const current = $derived(promos[index % Math.max(promos.length, 1)]);
+	const current = $derived(live[index % Math.max(live.length, 1)]);
 
 	// Beberapa promo bergantian tiap 6 detik (berhenti saat disorot/difokus atau bila pengguna
 	// memilih mengurangi animasi).
 	$effect(() => {
-		if (promos.length < 2 || paused || hidden) return;
+		if (live.length < 2 || paused || hidden) return;
 		if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-		const t = setInterval(() => (index = (index + 1) % promos.length), 6000);
+		const t = setInterval(() => (index = (index + 1) % live.length), 6000);
 		return () => clearInterval(t);
 	});
 
@@ -45,7 +58,7 @@
 	}
 </script>
 
-{#if promos.length > 0 && current}
+{#if live.length > 0 && current}
 	<!-- Lipat/buka lewat tinggi grid agar navbar di bawahnya bergeser halus -->
 	<div
 		class="grid transition-[grid-template-rows] duration-300 {hidden
@@ -72,20 +85,20 @@
 					<!-- Kiri: masa berlaku + penanda -->
 					<div class="hidden items-center gap-4 md:flex">
 						<span class="text-paper/55" data-testid="promo-expiry">
-							{promoExpiry(current.endsAt, now)}
+							{promoExpiry(current.endsAt, new Date(clock))}
 						</span>
-						{#if promos.length > 1}
+						{#if live.length > 1}
 							<div class="flex items-center" role="group" aria-label="Pilih promo">
-								{#each promos as _, i (i)}
+								{#each live as _, i (i)}
 									<button
 										type="button"
 										class="flex size-5 items-center justify-center"
 										aria-label="Tampilkan promo {i + 1}"
-										aria-current={i === index % promos.length}
+										aria-current={i === index % live.length}
 										onclick={() => (index = i)}
 									>
 										<span
-											class="block size-1.5 transition-colors {i === index % promos.length
+											class="block size-1.5 transition-colors {i === index % live.length
 												? 'bg-paper'
 												: 'bg-paper/30'}"
 										></span>

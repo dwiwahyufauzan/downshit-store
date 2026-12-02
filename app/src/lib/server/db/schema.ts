@@ -121,6 +121,28 @@ export const products = sqliteTable(
 );
 
 /**
+ * Promo produk (harga coret): satu promo per produk, berlaku selama aktif dan dalam periode. Produk isi paket bundling
+ * dan paket bundling sendiri tidak boleh dipromo (dijaga aplikasi di `promos.ts` dan validasi bundling).
+ */
+export const productPromos = sqliteTable(
+	'product_promos',
+	{
+		id: id(),
+		productId: integer('product_id')
+			.notNull()
+			.references(() => products.id, { onDelete: 'cascade' }),
+		type: text('type', { enum: ['percent', 'fixed'] }).notNull(), // percent: 1–90 · fixed: potongan Rp
+		value: integer('value').notNull(),
+		startsAt: text('starts_at'),
+		endsAt: text('ends_at'),
+		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [uniqueIndex('uq_product_promo_product').on(t.productId)]
+);
+
+/**
  * Galeri foto produk (satu produk bisa memiliki banyak foto).
  * `products.imageUrl` tetap disimpan sebagai foto utama (thumbnail katalog & kompatibilitas).
  */
@@ -262,6 +284,9 @@ export const orders = sqliteTable(
 		// Potongan voucher (Rp). `subtotal` tetap harga kotor barang; total = subtotal - discount + shippingCost
 		discount: integer('discount').notNull().default(0),
 		voucherCode: text('voucher_code'),
+		// Voucher gratis ongkir / potongan ongkir (terpisah dari diskon barang). total = subtotal − discount + shippingCost − shippingDiscount
+		shippingDiscount: integer('shipping_discount').notNull().default(0),
+		shippingVoucherCode: text('shipping_voucher_code'),
 		total: integer('total').notNull(),
 		recipientName: text('recipient_name').notNull(),
 		recipientPhone: text('recipient_phone').notNull(),
@@ -567,6 +592,32 @@ export const stockSubscriptions = sqliteTable(
 	]
 );
 
+/**
+ * Aturan penerbitan voucher PRIBADI (diatur admin): `welcome` = diberikan sekali saat pengguna baru mendaftar;
+ * `milestone` = diberikan saat TOTAL BELANJA (Rp, nilai produk setelah diskon, tanpa ongkir) pada pesanan SELESAI
+ * milik pengguna melewati `thresholdAmount` (sekali saja, atau berulang dengan target makin tinggi bila `repeat`, lihat `milestoneTarget`). Nilai hadiah disalin ke voucher saat diterbitkan,
+ * jadi mengubah aturan tidak mengubah voucher yang sudah dimiliki pelanggan.
+ */
+export const voucherRules = sqliteTable(
+	'voucher_rules',
+	{
+		id: id(),
+		name: text('name').notNull(),
+		kind: text('kind', { enum: ['welcome', 'milestone'] }).notNull(),
+		thresholdAmount: integer('threshold_amount'), // hanya milestone: total belanja (Rp) yang harus tercapai
+		repeat: integer('repeat', { mode: 'boolean' }).notNull().default(false),
+		type: text('type', { enum: ['percent', 'fixed'] }).notNull(),
+		value: integer('value').notNull(),
+		minSubtotal: integer('min_subtotal').notNull().default(0),
+		maxDiscount: integer('max_discount'),
+		validDays: integer('valid_days').notNull().default(30), // masa berlaku voucher sejak diterbitkan
+		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+		createdAt: createdAt(),
+		updatedAt: updatedAt()
+	},
+	(t) => [index('idx_voucher_rules_kind').on(t.kind, t.isActive)]
+);
+
 /** Voucher/promo diskon. `usedCount` naik saat pesanan dibuat dan turun lagi bila pesanan dibatalkan. */
 export const vouchers = sqliteTable(
 	'vouchers',
@@ -586,10 +637,25 @@ export const vouchers = sqliteTable(
 		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
 		// Tampil sebagai banner promo di beranda pelanggan (voucher privat/tertarget: biarkan mati)
 		showOnHome: integer('show_on_home', { mode: 'boolean' }).notNull().default(false),
+		// kind: 'discount' = potongan harga barang · 'shipping' = potongan ongkos kirim (gratis ongkir bila 100%)
+		kind: text('kind', { enum: ['discount', 'shipping'] })
+			.notNull()
+			.default('discount'),
+		// true = tersedia & dipilihkan otomatis di checkout tanpa mengetik kode; false = hanya lewat kode
+		autoApply: integer('auto_apply', { mode: 'boolean' }).notNull().default(false),
+		// Voucher pribadi: hanya `ownerUserId` yang boleh memakainya. Diterbitkan otomatis oleh `voucher_rules`;
+		// (rule, pemilik, tahap) unik sehingga satu pencapaian tidak pernah menerbitkan voucher dua kali.
+		ownerUserId: integer('owner_user_id').references(() => users.id, { onDelete: 'cascade' }),
+		ruleId: integer('rule_id').references(() => voucherRules.id, { onDelete: 'restrict' }),
+		milestone: integer('milestone'), // welcome = 0; milestone sekali = 1; berulang = hadiah ke-k (target ke-k = t·k(k+1)/2)
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
-	(t) => [uniqueIndex('uq_vouchers_code').on(t.code)]
+	(t) => [
+		uniqueIndex('uq_vouchers_code').on(t.code),
+		uniqueIndex('uq_voucher_grant').on(t.ruleId, t.ownerUserId, t.milestone),
+		index('idx_vouchers_owner').on(t.ownerUserId)
+	]
 );
 
 /** Satu baris per pesanan yang memakai voucher (dihapus bila pesanan dibatalkan agar kuota kembali). */
@@ -609,7 +675,9 @@ export const voucherRedemptions = sqliteTable(
 		createdAt: createdAt()
 	},
 	(t) => [
-		uniqueIndex('uq_redemption_order').on(t.orderId),
+		// satu pesanan boleh memakai dua voucher (diskon barang + gratis ongkir), tetapi tidak voucher yang sama dua kali
+		uniqueIndex('uq_redemption_order_voucher').on(t.orderId, t.voucherId),
+		index('idx_redemption_order').on(t.orderId),
 		index('idx_redemption_voucher_user').on(t.voucherId, t.userId)
 	]
 );

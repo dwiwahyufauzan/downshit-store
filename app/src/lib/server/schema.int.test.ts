@@ -3,7 +3,7 @@
  *  - skema hasil MIGRASI berversi (./drizzle, dipakai deploy.sh & `npm run db:migrate`) HARUS identik dengan
  *    skema hasil `drizzle-kit push` dari schema.ts (dipakai tes & dev): tabel, kolom, tipe, default, indeks, FK.
  *  - database LAMA (tanpa tabel pencatat migrasi) disusul ke baseline dan hasilnya juga identik.
- *  - 30 tabel aplikasi, FK konsisten, tanpa data yatim pada data sintetis.
+ *  - 32 tabel aplikasi, FK konsisten, tanpa data yatim pada data sintetis.
  * Tidak memakai modul db aplikasi; hanya berkas template kosong dari tests/global-setup.ts.
  */
 import { execSync } from 'node:child_process';
@@ -31,6 +31,7 @@ const APP_TABLES = [
 	'payment_simulations',
 	'payments',
 	'product_images',
+	'product_promos',
 	'product_sizes',
 	'products',
 	'purchase_items',
@@ -45,6 +46,7 @@ const APP_TABLES = [
 	'stock_subscriptions',
 	'users',
 	'voucher_redemptions',
+	'voucher_rules',
 	'vouchers',
 	'wishlists'
 ];
@@ -99,7 +101,7 @@ describe('skema database (NF-03)', () => {
 		expect(template, 'tests/global-setup.ts harus menyetel TEST_DB_TEMPLATE').toBeTruthy();
 	});
 
-	it('berisi tepat 30 tabel aplikasi', () => {
+	it('berisi tepat 32 tabel aplikasi', () => {
 		const db = new Database(template!, { readonly: true });
 		expect(describeDb(db).tables).toEqual(APP_TABLES);
 		db.close();

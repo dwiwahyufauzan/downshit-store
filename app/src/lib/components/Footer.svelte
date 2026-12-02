@@ -57,7 +57,7 @@
 
 		<!-- Garis Bawah & Hak Cipta -->
 		<div
-			class="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/10 pt-6 text-[11px] text-stone-500 sm:flex-row sm:items-center"
+			class="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/10 pt-6 text-[11px] text-stone-400 sm:flex-row sm:items-center"
 		>
 			<p>&copy; 2026 {store?.name ?? 'Store Downshit'}. Hak cipta dilindungi.</p>
 			<p class="text-stone-400">Subang, Jawa Barat &middot; IDN</p>

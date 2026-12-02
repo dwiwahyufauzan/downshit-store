@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import Database from 'better-sqlite3';
 import { hash } from '@node-rs/argon2';
 import * as s from '../src/lib/server/db/schema';
+import { DEFAULT_VOUCHER_RULES } from '../src/lib/server/voucher-rule-defaults';
 import { eq } from 'drizzle-orm';
 
 const dbPath = process.env.DATABASE_URL || 'downshit.db';
@@ -106,6 +107,14 @@ async function seed() {
 		}
 	}
 	console.log('  ✓ Akun Owner, Admin, dan Konsumen berhasil dibuat');
+
+	// 2b. Aturan voucher pribadi bawaan (voucher selamat datang + hadiah pelanggan setia); hanya bila belum ada
+	// aturan sama sekali, jadi seed ulang tidak menimpa aturan yang sudah disesuaikan admin
+	const [anyRule] = await db.select({ id: s.voucherRules.id }).from(s.voucherRules).limit(1);
+	if (!anyRule) {
+		await db.insert(s.voucherRules).values([...DEFAULT_VOUCHER_RULES]);
+		console.log(`  ✓ ${DEFAULT_VOUCHER_RULES.length} aturan voucher pribadi bawaan dipasang`);
+	}
 
 	// 3. Kategori Produk
 	const initialCategories = [

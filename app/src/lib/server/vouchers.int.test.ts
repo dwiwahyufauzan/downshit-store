@@ -352,6 +352,23 @@ describe('admin voucher & pratinjau', () => {
 		expect(db.select().from(vouchers).all()).toHaveLength(1);
 	});
 
+	it('"Tampilkan di banner beranda" tersimpan, bisa dimatikan lagi, dan bertahan saat voucher diubah', async () => {
+		await adminVoucher.actions.simpan(
+			form({ ...base, code: 'bannerku', showOnHome: 'on', usageLimit: '5' })
+		);
+		expect(voucherRow()).toMatchObject({ code: 'BANNERKU', showOnHome: true });
+		const id = String(voucherRow().id);
+		// ubah dengan kotak tercentang → tetap tampil
+		await adminVoucher.actions.simpan(
+			form({ ...base, id, code: 'BANNERKU', showOnHome: 'on', usageLimit: '9' })
+		);
+		expect(voucherRow()).toMatchObject({ showOnHome: true, usageLimit: 9 });
+		// kotak dilepas → tidak tampil
+		await adminVoucher.actions.simpan(form({ ...base, id, code: 'BANNERKU', usageLimit: '9' }));
+		expect(voucherRow().showOnHome).toBe(false);
+		expect(listHomeVouchers(db, null, new Date())).toHaveLength(0);
+	});
+
 	it('ubah: kuota tidak boleh di bawah yang terpakai; nonaktifkan; hapus hanya bila belum pernah dipakai', async () => {
 		mkVoucher({ code: 'ABC', usageLimit: 10 });
 		await buy(buyerId, 'ABC');
@@ -467,6 +484,35 @@ describe('status & banner beranda', () => {
 		await cancelOrder(o.id, { id: buyerId, role: 'konsumen' }, 'Batal');
 		expect(listHomeVouchers(db, buyerId, new Date())).toHaveLength(1);
 		expect(v.id).toBeGreaterThan(0);
+	});
+
+	it('batas pemakaian & batas waktu: kuota habis atau masa berlaku lewat → hilang dari banner SEMUA pelanggan', async () => {
+		mkVoucher({ code: 'TERBATAS', showOnHome: true, usageLimit: 1, perUserLimit: 1 });
+		const seen = (u: number | null) => listHomeVouchers(db, u, new Date()).map((p) => p.code);
+		expect(seen(null)).toEqual(['TERBATAS']);
+		expect(seen(buyer2Id)).toEqual(['TERBATAS']);
+
+		// kuota total (1) terpakai oleh satu pelanggan → hilang untuk semua, termasuk tamu & pelanggan lain
+		const o = await buy(buyerId, 'TERBATAS');
+		expect(seen(null)).toEqual([]);
+		expect(seen(buyer2Id)).toEqual([]);
+		expect(seen(buyerId)).toEqual([]);
+		// pelanggan lain pun tidak bisa memakainya lagi
+		await cartAdd(buyer2Id, 'product', kaosId, 1);
+		await expect(
+			createOrderFromCart(buyer2Id, { ...SHIP, voucherCode: 'TERBATAS' })
+		).rejects.toThrow(/Kuota/);
+
+		// pesanan dibatalkan → kuota kembali → voucher tampil lagi
+		await cancelOrder(o.orderId, { id: buyerId, role: 'konsumen' }, 'Batal');
+		expect(seen(buyer2Id)).toEqual(['TERBATAS']);
+
+		// masa berlaku lewat → hilang walau kuota masih ada
+		db.update(vouchers)
+			.set({ endsAt: new Date(Date.now() - 1000).toISOString() })
+			.run();
+		expect(seen(null)).toEqual([]);
+		expect(voucherStatus(voucherRow())).toBe('kedaluwarsa');
 	});
 
 	it('load beranda memuat promo untuk tamu & konsumen, dan memuat tanpa voucher bila tidak ada', async () => {

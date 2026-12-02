@@ -11,6 +11,8 @@
 		stock,
 		label = null,
 		oldPrice = null,
+		promoPrice = null,
+		promoPercent = null,
 		badge = null,
 		rating = null,
 		reviewCount = 0,
@@ -25,6 +27,10 @@
 		label?: string | null;
 		/** Harga coret (mis. harga normal bundling) */
 		oldPrice?: number | null;
+		/** Harga promo produk (price = harga normal): tampil sebagai harga utama dengan harga normal dicoret */
+		promoPrice?: number | null;
+		/** Persen hemat promo untuk label (mis. 20 → "Promo −20%") */
+		promoPercent?: number | null;
 		/** Penanda di pojok foto (mis. "Hemat 20%") */
 		badge?: string | null;
 		/** Rating rata-rata & jumlah ulasan (kosong bila belum ada ulasan) */
@@ -35,6 +41,11 @@
 	} = $props();
 
 	const soldOut = $derived(stock <= 0);
+	// promo produk: harga promo jadi harga utama, harga normal dicoret, dan label "Promo −N%" bila badge lain tidak diisi
+	const onPromo = $derived(promoPrice !== null && promoPrice < price);
+	const shownPrice = $derived(onPromo ? (promoPrice as number) : price);
+	const shownOld = $derived(onPromo ? price : oldPrice);
+	const shownBadge = $derived(onPromo && promoPercent ? `Promo −${promoPercent}%` : badge);
 </script>
 
 <a {href} class="group block">
@@ -55,8 +66,8 @@
 			</div>
 		{/if}
 
-		{#if badge && !soldOut}
-			<span class="badge badge-sale absolute top-2 left-2">{badge}</span>
+		{#if shownBadge && !soldOut}
+			<span class="badge badge-sale absolute top-2 left-2">{shownBadge}</span>
 		{/if}
 		{#if soldOut}
 			<div class="absolute inset-0 flex items-end bg-paper/55 p-2">
@@ -83,9 +94,9 @@
 			{name}
 		</h3>
 		<p class="flex items-baseline gap-2 text-sm">
-			<span class="price {oldPrice ? 'text-sale' : ''}">{formatRupiah(price)}</span>
-			{#if oldPrice && oldPrice > price}
-				<span class="price-old text-xs">{formatRupiah(oldPrice)}</span>
+			<span class="price {shownOld ? 'text-sale' : ''}">{formatRupiah(shownPrice)}</span>
+			{#if shownOld && shownOld > shownPrice}
+				<span class="price-old text-xs">{formatRupiah(shownOld)}</span>
 			{/if}
 		</p>
 		{#if (rating !== null && reviewCount > 0) || (sold !== null && sold > 0)}

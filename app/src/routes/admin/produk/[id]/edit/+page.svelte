@@ -356,17 +356,17 @@
 											: displayedMain === img.imageUrl
 												? 'border-ink shadow'
 												: 'border-line hover:border-smoke'}"
-										onclick={() => {
-											if (!isDeleted) activePreview = img.imageUrl;
-										}}
-										onkeydown={(e) => {
-											if (!isDeleted && e.key === 'Enter') activePreview = img.imageUrl;
-										}}
-										role="button"
-										tabindex="0"
 										title={isDeleted ? 'Ditandai untuk dihapus' : 'Klik untuk melihat pratinjau'}
 									>
 										<img src={img.imageUrl} alt="Foto produk" class="h-full w-full object-cover" />
+										{#if !isDeleted}
+											<button
+												type="button"
+												class="absolute inset-0"
+												aria-label="Lihat pratinjau foto"
+												onclick={() => (activePreview = img.imageUrl)}
+											></button>
+										{/if}
 										{#if isPrimary}
 											<div class="absolute top-1 left-1">
 												<span class="badge badge-ink !px-1 !py-0.5 !text-[9px] leading-tight">
@@ -393,13 +393,13 @@
 											</div>
 										{:else}
 											<div
-												class="absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-hover:opacity-100"
+												class="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
 											>
 												{#if !isPrimary}
 													<button
 														type="button"
 														onclick={(e) => setAsPrimary(img.imageUrl, e)}
-														class="p-1 text-paper hover:text-warn"
+														class="pointer-events-auto p-1 text-paper hover:text-warn"
 														title="Jadikan Foto Utama"
 													>
 														<Star size={14} />
@@ -408,7 +408,7 @@
 												<button
 													type="button"
 													onclick={(e) => markDeleteExisting(img.id, img.imageUrl, e)}
-													class="p-1 text-paper hover:text-danger"
+													class="pointer-events-auto p-1 text-paper hover:text-danger"
 													title="Hapus foto ini"
 												>
 													<Trash2 size={14} />
@@ -435,10 +435,6 @@
 										item.url
 											? 'border-ink shadow'
 											: 'border-line hover:border-smoke'}"
-										onclick={() => (activePreview = item.url)}
-										onkeydown={(e) => e.key === 'Enter' && (activePreview = item.url)}
-										role="button"
-										tabindex="0"
 										title="Klik untuk melihat pratinjau"
 									>
 										<img
@@ -446,6 +442,12 @@
 											alt="Foto baru {idx + 1}"
 											class="h-full w-full object-cover"
 										/>
+										<button
+											type="button"
+											class="absolute inset-0"
+											aria-label="Lihat pratinjau foto baru {idx + 1}"
+											onclick={() => (activePreview = item.url)}
+										></button>
 										{#if isPrimary}
 											<div class="absolute top-1 left-1">
 												<span class="badge badge-ink !px-1 !py-0.5 !text-[9px] leading-tight">
@@ -454,13 +456,13 @@
 											</div>
 										{/if}
 										<div
-											class="absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-hover:opacity-100"
+											class="pointer-events-none absolute inset-0 flex items-center justify-center gap-1 bg-ink/70 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
 										>
 											{#if !isPrimary}
 												<button
 													type="button"
 													onclick={(e) => setAsPrimary(item.url, e)}
-													class="p-1 text-paper hover:text-warn"
+													class="pointer-events-auto p-1 text-paper hover:text-warn"
 													title="Jadikan Foto Utama"
 												>
 													<Star size={14} />
@@ -469,7 +471,7 @@
 											<button
 												type="button"
 												onclick={(e) => removeNewFile(idx, e)}
-												class="p-1 text-paper hover:text-danger"
+												class="pointer-events-auto p-1 text-paper hover:text-danger"
 												title="Hapus foto baru ini"
 											>
 												<Trash2 size={14} />

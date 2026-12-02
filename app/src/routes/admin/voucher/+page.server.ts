@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { db, transact } from '#lib/server/db';
 import { dbErrno } from '#lib/server/db/retry';
 import { orders, voucherRedemptions, vouchers } from '#lib/server/db/schema';
@@ -12,6 +12,7 @@ import { wibEnd, wibStart } from '#lib/server/time';
 import type { Actions, PageServerLoad } from './$types';
 
 const FIELDS = [
+	'kind',
 	'code',
 	'description',
 	'type',
@@ -33,8 +34,13 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		? (statusParam as VoucherStatus)
 		: '';
 
+	// hanya voucher umum: voucher pribadi (satu per pelanggan) dikelola lewat aturan di /admin/voucher-pribadi
 	const all = (
-		await db.select().from(vouchers).orderBy(desc(vouchers.createdAt), desc(vouchers.id))
+		await db
+			.select()
+			.from(vouchers)
+			.where(isNull(vouchers.ownerUserId))
+			.orderBy(desc(vouchers.createdAt), desc(vouchers.id))
 	).map((v) => ({ ...v, status: voucherStatus(v) }));
 
 	// total potongan yang benar-benar diberikan per kode (pesanan batal tidak dihitung)
@@ -86,6 +92,7 @@ const readForm = (fd: FormData) => {
 	);
 	raw.isActive = fd.get('isActive') === 'on';
 	raw.showOnHome = fd.get('showOnHome') === 'on';
+	raw.autoApply = fd.get('autoApply') === 'on';
 	return raw;
 };
 
@@ -110,6 +117,7 @@ export const actions: Actions = {
 		const d = parsed.data;
 		const values = {
 			code: d.code,
+			kind: d.kind,
 			description: d.description || null,
 			type: d.type,
 			value: d.value,
@@ -120,7 +128,8 @@ export const actions: Actions = {
 			usageLimit: d.usageLimit ?? null,
 			perUserLimit: d.perUserLimit,
 			isActive: d.isActive,
-			showOnHome: d.showOnHome
+			showOnHome: d.showOnHome,
+			autoApply: d.autoApply
 		};
 
 		try {
