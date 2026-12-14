@@ -1,13 +1,14 @@
 # CI Downshit Store: tiap push/PR yang menyentuh app/ menjalankan pengecekan tipe, lint, seluruh tes
 # (unit + komponen + integrasi) dan tes end-to-end Playwright di peramban sungguhan.
+# Tes memakai MySQL 8.4 sungguhan (service container); database sementara dibuat & dihapus oleh tes sendiri.
 name: CI
 
 on:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/ci.yml']
+    paths: ["app/**", ".github/workflows/ci.yml"]
   pull_request:
-    paths: ['app/**', '.github/workflows/ci.yml']
+    paths: ["app/**", ".github/workflows/ci.yml"]
 
 # commit baru membatalkan run lama di cabang yang sama
 concurrency:
@@ -22,6 +23,19 @@ jobs:
     name: Cek tipe, lint & tes
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_DATABASE: downshit
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      # akun root dipakai agar tes boleh membuat/menghapus database sementara downshit_t_<pid>_*
+      DATABASE_URL: mysql://root:ci@127.0.0.1:3306/downshit
     defaults:
       run:
         working-directory: app
@@ -36,6 +50,11 @@ jobs:
 
       - name: Pasang dependensi
         run: npm ci
+
+      # Runner sudah membawa klien mysql/mysqldump (dipakai tes backup/restore). JANGAN `apt install mysql-client`:
+      # itu meng-upgrade mysql-server bawaan runner dan postinst-nya gagal. Tes dilewati otomatis bila klien tak ada.
+      - name: Versi klien MySQL (informasi)
+        run: mysql --version || true; mysqldump --version || true
 
       - name: Cek tipe (svelte-check)
         run: npm run check
@@ -60,6 +79,19 @@ jobs:
     name: Tes E2E (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci
+          MYSQL_DATABASE: downshit
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      # global-setup e2e membuat & menghapus database downshit_e2e_<pid> di server ini
+      E2E_MYSQL_URL: mysql://root:ci@127.0.0.1:3306/
     steps:
       - uses: actions/checkout@v4
 

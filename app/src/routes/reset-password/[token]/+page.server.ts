@@ -5,15 +5,15 @@ import { isResetTokenValid, resetPasswordWithToken } from '#lib/server/password-
 import { clientIp, rateLimit } from '#lib/server/rate-limit';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals, params }) => {
+export const load: PageServerLoad = async ({ locals, params }) => {
 	if (locals.user) redirect(303, homeFor(locals.user.role));
-	return { valid: isResetTokenValid(params.token) };
+	return { valid: await isResetTokenValid(params.token) };
 };
 
 export const actions: Actions = {
 	default: async ({ request, params, getClientAddress }) => {
 		// token 256-bit tidak bisa ditebak; batas ini hanya meredam skrip yang menghujani endpoint
-		if (rateLimit(`reset|${clientIp(getClientAddress)}`, 10, 15 * 60_000)) {
+		if (await rateLimit(`reset|${clientIp(getClientAddress)}`, 10, 15 * 60_000)) {
 			return fail(429, { error: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' });
 		}
 

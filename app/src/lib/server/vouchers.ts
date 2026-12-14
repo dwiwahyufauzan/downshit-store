@@ -1,4 +1,4 @@
-import { and, count, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import { db, type Tx } from './db';
 import { voucherRedemptions, vouchers } from './db/schema';
 import type { PromoVoucher } from '#lib/utils/promo';
@@ -54,13 +54,13 @@ export type VoucherEval =
  *  - kind `discount`: potongan dari `eligibleSubtotal`; minimal belanja juga dari angka itu.
  *  - kind `shipping`: potongan dari `shippingCost`; minimal belanja dari `cartSubtotal` (seluruh item).
  */
-export function evaluateVoucher(
+export async function evaluateVoucher(
 	ex: Exec,
 	v: Voucher,
 	userId: number,
 	ctx: VoucherContext,
 	now = new Date()
-): VoucherEval {
+): Promise<VoucherEval> {
 	const bad = (message: string, code: VoucherFailure): VoucherEval => ({
 		ok: false,
 		message,
@@ -81,11 +81,10 @@ export function evaluateVoucher(
 	if (v.usageLimit !== null && v.usedCount >= v.usageLimit) {
 		return bad('Kuota voucher ini sudah habis.', 'quota');
 	}
-	const mine = ex
+	const [mine] = await ex
 		.select({ n: count() })
 		.from(voucherRedemptions)
-		.where(and(eq(voucherRedemptions.voucherId, v.id), eq(voucherRedemptions.userId, userId)))
-		.get();
+		.where(and(eq(voucherRedemptions.voucherId, v.id), eq(voucherRedemptions.userId, userId)));
 	if ((mine?.n ?? 0) >= v.perUserLimit) return bad('Voucher ini sudah kamu pakai.', 'user_limit');
 
 	const minBase = shipping ? ctx.cartSubtotal : ctx.eligibleSubtotal;
@@ -107,7 +106,7 @@ export function evaluateVoucher(
  * Periksa voucher berdasarkan KODE. `subtotal` = subtotal yang BERHAK voucher diskon (lihat `VoucherContext`);
  * `cartSubtotal` = seluruh item; `shippingCost` hanya perlu untuk voucher ongkir.
  */
-export function checkVoucher(
+export async function checkVoucher(
 	ex: Exec,
 	rawCode: string,
 	userId: number,
@@ -115,12 +114,12 @@ export function checkVoucher(
 	now = new Date(),
 	cartSubtotal = subtotal,
 	shippingCost = 0
-): VoucherCheck {
+): Promise<VoucherCheck> {
 	const code = normalizeVoucherCode(rawCode);
 	if (!code) return { ok: false, message: 'Masukkan kode voucher.' };
-	const v = ex.select().from(vouchers).where(eq(vouchers.code, code)).get();
+	const [v] = await ex.select().from(vouchers).where(eq(vouchers.code, code)).limit(1);
 	if (!v) return { ok: false, message: INVALID };
-	const r = evaluateVoucher(
+	const r = await evaluateVoucher(
 		ex,
 		v,
 		userId,
@@ -153,13 +152,10 @@ const better = (a: Applied, b: Applied) =>
  * Voucher yang ditawarkan di dropdown & boleh dipilihkan OTOMATIS: hanya voucher EVENT (umum) yang aktif dan bertanda
  * "pasang otomatis". Voucher pribadi (klaim / hadiah) TIDAK pernah masuk daftar ini: harus diketik lewat kodenya.
  */
-function candidatePool(ex: Exec): Voucher[] {
-	return ex
-		.select()
-		.from(vouchers)
-		.where(eq(vouchers.isActive, true))
-		.all()
-		.filter((v) => v.ownerUserId === null && v.autoApply);
+async function candidatePool(ex: Exec): Promise<Voucher[]> {
+	return (await ex.select().from(vouchers).where(eq(vouchers.isActive, true))).filter(
+		(v) => v.ownerUserId === null && v.autoApply
+	);
 }
 
 /**
@@ -169,18 +165,18 @@ function candidatePool(ex: Exec): Voucher[] {
  *  - `auto`: kelompok yang boleh dipilihkan otomatis (bawaan: keduanya) bila pelanggan tidak memilih.
  * Dipakai SAMA oleh pratinjau checkout dan pembuatan pesanan, jadi angka yang dilihat pelanggan = angka yang ditagih.
  */
-export function planVouchers(
+export async function planVouchers(
 	ex: Exec,
 	userId: number,
 	ctx: VoucherContext,
 	o: { codes?: string[]; auto?: { items?: boolean; shipping?: boolean }; now?: Date } = {}
-): VoucherPlan {
+): Promise<VoucherPlan> {
 	const now = o.now ?? new Date();
 	const plan: VoucherPlan = { items: null, shipping: null };
 
 	for (const raw of [...new Set((o.codes ?? []).map(normalizeVoucherCode).filter(Boolean))]) {
-		const v = ex.select().from(vouchers).where(eq(vouchers.code, raw)).get();
-		const r = v ? evaluateVoucher(ex, v, userId, ctx, now) : null;
+		const [v] = await ex.select().from(vouchers).where(eq(vouchers.code, raw)).limit(1);
+		const r = v ? await evaluateVoucher(ex, v, userId, ctx, now) : null;
 		if (!v || !r) {
 			plan.error ??= INVALID;
 			continue;
@@ -210,9 +206,9 @@ export function planVouchers(
 		if (plan[bucket] || !auto[bucket]) continue;
 		const kind = bucket === 'shipping' ? 'shipping' : 'discount';
 		const found: Applied[] = [];
-		for (const v of candidatePool(ex)) {
+		for (const v of await candidatePool(ex)) {
 			if (v.kind !== kind) continue;
-			const r = evaluateVoucher(ex, v, userId, ctx, now);
+			const r = await evaluateVoucher(ex, v, userId, ctx, now);
 			if (r.ok) found.push({ voucher: v, discount: r.discount, source: 'otomatis' });
 		}
 		plan[bucket] = found.sort(better)[0] ?? null;
@@ -260,15 +256,15 @@ export function voucherToOption(v: Voucher, r: VoucherEval): VoucherOption {
  * kurang syarat belanja/item (ditampilkan nonaktif beserta alasannya). Voucher kedaluwarsa, habis kuota, atau
  * sudah dipakai tidak ditawarkan. Urut: bisa dipakai dulu (hemat terbesar), lalu yang belum memenuhi syarat.
  */
-export function listVoucherOptions(
+export async function listVoucherOptions(
 	ex: Exec,
 	userId: number,
 	ctx: VoucherContext,
 	now = new Date()
-): { items: VoucherOption[]; shipping: VoucherOption[] } {
+): Promise<{ items: VoucherOption[]; shipping: VoucherOption[] }> {
 	const out = { items: [] as VoucherOption[], shipping: [] as VoucherOption[] };
-	for (const v of candidatePool(ex)) {
-		const r = evaluateVoucher(ex, v, userId, ctx, now);
+	for (const v of await candidatePool(ex)) {
+		const r = await evaluateVoucher(ex, v, userId, ctx, now);
 		if (!r.ok && r.code !== 'min' && r.code !== 'not_eligible' && r.code !== 'no_shipping')
 			continue;
 		const opt = voucherToOption(v, r);
@@ -280,22 +276,31 @@ export function listVoucherOptions(
 }
 
 /**
- * Catat pemakaian di dalam transaksi pesanan. Kenaikan `used_count` bersyarat (kuota) sehingga dua pesanan
- * bersamaan tidak bisa sama-sama mengambil kuota terakhir. false = kuota baru saja habis.
+ * Catat pemakaian di dalam transaksi pesanan. Baris voucher dikunci (`for update`) lebih dulu, jadi semua pesanan yang
+ * memakai voucher yang sama terserialisasi: dua pesanan bersamaan tidak bisa sama-sama mengambil kuota terakhir, dan
+ * batas per pelanggan dicek ulang pada data yang sudah pasti terbaru. false = kuota baru saja habis atau batas
+ * pemakaian per pelanggan sudah tercapai.
  */
-export function redeemVoucher(tx: Tx, voucherId: number, userId: number, orderId: number): boolean {
-	const res = tx
+export async function redeemVoucher(
+	tx: Tx,
+	voucherId: number,
+	userId: number,
+	orderId: number
+): Promise<boolean> {
+	// kunci baris voucher: kuota (usedCount) dan jumlah pakai per pelanggan diperiksa & diubah tanpa disela pesanan lain
+	const [v] = await tx.select().from(vouchers).where(eq(vouchers.id, voucherId)).for('update');
+	if (!v) return false;
+	if (v.usageLimit !== null && v.usedCount >= v.usageLimit) return false;
+	const [mine] = await tx
+		.select({ n: count() })
+		.from(voucherRedemptions)
+		.where(and(eq(voucherRedemptions.voucherId, voucherId), eq(voucherRedemptions.userId, userId)));
+	if ((mine?.n ?? 0) >= v.perUserLimit) return false;
+	await tx
 		.update(vouchers)
 		.set({ usedCount: sql`${vouchers.usedCount} + 1` })
-		.where(
-			and(
-				eq(vouchers.id, voucherId),
-				sql`(${vouchers.usageLimit} IS NULL OR ${vouchers.usedCount} < ${vouchers.usageLimit})`
-			)
-		)
-		.run();
-	if (res.changes === 0) return false;
-	tx.insert(voucherRedemptions).values({ voucherId, userId, orderId }).run();
+		.where(eq(vouchers.id, voucherId));
+	await tx.insert(voucherRedemptions).values({ voucherId, userId, orderId });
 	return true;
 }
 
@@ -303,18 +308,20 @@ export function redeemVoucher(tx: Tx, voucherId: number, userId: number, orderId
  * Pesanan dibatalkan/kedaluwarsa: kuota SEMUA voucher yang dipakai pesanan itu (diskon + ongkir) dikembalikan.
  * Aman dipanggil untuk pesanan tanpa voucher.
  */
-export function releaseVoucher(tx: Tx, orderId: number): void {
-	const rows = tx
+export async function releaseVoucher(tx: Tx, orderId: number): Promise<void> {
+	// kunci baris pemakaian (berurutan menurut voucher): pembatalan ganda atas pesanan yang sama tidak mengembalikan kuota dua kali
+	const rows = await tx
 		.select()
 		.from(voucherRedemptions)
 		.where(eq(voucherRedemptions.orderId, orderId))
-		.all();
+		.orderBy(asc(voucherRedemptions.voucherId))
+		.for('update');
 	for (const r of rows) {
-		tx.delete(voucherRedemptions).where(eq(voucherRedemptions.id, r.id)).run();
-		tx.update(vouchers)
-			.set({ usedCount: sql`MAX(${vouchers.usedCount} - 1, 0)` })
-			.where(eq(vouchers.id, r.voucherId))
-			.run();
+		await tx.delete(voucherRedemptions).where(eq(voucherRedemptions.id, r.id));
+		await tx
+			.update(vouchers)
+			.set({ usedCount: sql`greatest(${vouchers.usedCount} - 1, 0)` })
+			.where(eq(vouchers.id, r.voucherId));
 	}
 }
 
@@ -349,27 +356,25 @@ export function voucherStatus(
  * Voucher yang ditampilkan sebagai banner di beranda: aktif sekarang, ditandai `showOnHome`, dan belum
  * habis dipakai oleh pelanggan yang sedang melihat (userId null = tamu). Yang paling cepat berakhir lebih dulu.
  */
-export function listHomeVouchers(
+export async function listHomeVouchers(
 	ex: Exec,
 	userId: number | null,
 	now = new Date(),
 	limit = 3
-): PromoVoucher[] {
+): Promise<PromoVoucher[]> {
 	// Banner HANYA untuk voucher event (umum). Voucher pribadi (diklaim / hadiah pencapaian) tidak pernah tampil di
 	// banner, kepada siapa pun dan apa pun nilai showOnHome-nya; pemiliknya melihatnya di halaman Voucher saya.
-	const rows = ex
+	const rows = await ex
 		.select()
 		.from(vouchers)
-		.where(and(eq(vouchers.showOnHome, true), isNull(vouchers.ownerUserId)))
-		.all();
+		.where(and(eq(vouchers.showOnHome, true), isNull(vouchers.ownerUserId)));
 	const used = new Map<number, number>();
 	if (userId !== null) {
-		for (const r of ex
+		for (const r of await ex
 			.select({ id: voucherRedemptions.voucherId, n: count() })
 			.from(voucherRedemptions)
 			.where(eq(voucherRedemptions.userId, userId))
-			.groupBy(voucherRedemptions.voucherId)
-			.all()) {
+			.groupBy(voucherRedemptions.voucherId)) {
 			used.set(r.id, r.n);
 		}
 	}

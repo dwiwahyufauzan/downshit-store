@@ -18,15 +18,21 @@ export type CartKind = 'product' | 'bundle';
 export const MAX_CART_QTY = 99;
 
 export async function getOrCreateCart(userId: number) {
-	return getOrCreateCartSync(db, userId);
+	return getOrCreateCartIn(db, userId);
 }
 
-function getOrCreateCartSync(exec: Exec, userId: number) {
-	const existing = exec.select().from(carts).where(eq(carts.userId, userId)).get();
+/** `lock` (hanya di dalam transaksi): baris keranjang dikunci agar operasi bersamaan pada keranjang yang sama berurutan. */
+async function getOrCreateCartIn(exec: Exec, userId: number, lock = false) {
+	const find = () => {
+		const q = exec.select().from(carts).where(eq(carts.userId, userId)).limit(1);
+		return lock ? q.for('update') : q;
+	};
+	const [existing] = await find();
 	if (existing) return existing;
 	// uq_carts_user: dua permintaan bersamaan tidak menghasilkan dua keranjang
-	exec.insert(carts).values({ userId }).onConflictDoNothing().run();
-	return exec.select().from(carts).where(eq(carts.userId, userId)).get()!;
+	await exec.insert(carts).ignore().values({ userId });
+	const [created] = await find();
+	return created!;
 }
 
 type Check = { ok: true; size: string } | { ok: false; message: string };
@@ -36,9 +42,14 @@ type Check = { ok: true; size: string } | { ok: false; message: string };
  * - Produk: ber-ukuran → label wajib ada di `product_sizes`; tanpa ukuran → harus kosong.
  * - Bundling: tiap komponen ber-ukuran wajib punya pilihan yang valid ("12:L|15:M").
  */
-export function checkSize(exec: Exec, kind: CartKind, id: number, rawSize: string): Check {
+export async function checkSize(
+	exec: Exec,
+	kind: CartKind,
+	id: number,
+	rawSize: string
+): Promise<Check> {
 	if (kind === 'product') {
-		const sizes = getSizes(exec, id);
+		const sizes = await getSizes(exec, id);
 		if (sizes.length === 0) {
 			return rawSize
 				? { ok: false, message: 'Produk ini tidak memiliki pilihan ukuran' }
@@ -52,16 +63,15 @@ export function checkSize(exec: Exec, kind: CartKind, id: number, rawSize: strin
 		return { ok: true, size: label };
 	}
 
-	const comps = exec
+	const comps = await exec
 		.select({ productId: bundleItems.productId, name: products.name })
 		.from(bundleItems)
 		.innerJoin(products, eq(products.id, bundleItems.productId))
-		.where(eq(bundleItems.bundleId, id))
-		.all();
+		.where(eq(bundleItems.bundleId, id));
 	const picked = decodeSelection(rawSize);
 	const clean: SizeSelection = {};
 	for (const c of comps) {
-		const sizes = getSizes(exec, c.productId);
+		const sizes = await getSizes(exec, c.productId);
 		if (sizes.length === 0) continue;
 		const label = normalizeSize(picked[c.productId] ?? '');
 		if (!label) return { ok: false, message: `Pilih ukuran untuk ${c.name}` };
@@ -78,26 +88,26 @@ export function checkSize(exec: Exec, kind: CartKind, id: number, rawSize: strin
  * Produk ber-ukuran memakai stok ukuran terpilih. Bundling = min(kuota paket, ⌊stok komponen ÷ qty⌋),
  * komponen ber-ukuran memakai stok ukuran yang dipilih; komponen nonaktif/terhapus → 0.
  */
-function stockSync(exec: Exec, kind: CartKind, id: number, size: string): number {
+async function stockIn(exec: Exec, kind: CartKind, id: number, size: string): Promise<number> {
 	if (kind === 'product') {
-		const p = exec
+		const [p] = await exec
 			.select({ s: products.stock, active: products.isActive, deletedAt: products.deletedAt })
 			.from(products)
 			.where(eq(products.id, id))
-			.get();
+			.limit(1);
 		if (!p || !p.active || p.deletedAt) return 0;
-		if (getSizes(exec, id).length === 0) return size ? 0 : p.s;
-		return size ? (sizeStock(exec, id, size) ?? 0) : 0;
+		if ((await getSizes(exec, id)).length === 0) return size ? 0 : p.s;
+		return size ? ((await sizeStock(exec, id, size)) ?? 0) : 0;
 	}
 
-	const b = exec
+	const [b] = await exec
 		.select({ s: bundles.stock, active: bundles.isActive, deletedAt: bundles.deletedAt })
 		.from(bundles)
 		.where(eq(bundles.id, id))
-		.get();
+		.limit(1);
 	if (!b || !b.active || b.deletedAt) return 0;
 
-	const rows = exec
+	const rows = await exec
 		.select({
 			productId: bundleItems.productId,
 			stock: products.stock,
@@ -107,20 +117,19 @@ function stockSync(exec: Exec, kind: CartKind, id: number, size: string): number
 		})
 		.from(bundleItems)
 		.innerJoin(products, eq(products.id, bundleItems.productId))
-		.where(eq(bundleItems.bundleId, id))
-		.all();
+		.where(eq(bundleItems.bundleId, id));
 
 	if (rows.length === 0 || rows.some((c) => !c.active || c.deletedAt)) return 0;
 
 	const picked = decodeSelection(size);
 	const comps: { stock: number; qty: number }[] = [];
 	for (const c of rows) {
-		if (getSizes(exec, c.productId).length === 0) {
+		if ((await getSizes(exec, c.productId)).length === 0) {
 			comps.push({ stock: c.stock, qty: c.qty });
 			continue;
 		}
 		const label = picked[c.productId];
-		const st = label ? sizeStock(exec, c.productId, label) : undefined;
+		const st = label ? await sizeStock(exec, c.productId, label) : undefined;
 		if (st === undefined) return 0; // ukuran belum/tidak valid dipilih
 		comps.push({ stock: st, qty: c.qty });
 	}
@@ -128,12 +137,12 @@ function stockSync(exec: Exec, kind: CartKind, id: number, size: string): number
 }
 
 export async function availableStock(kind: CartKind, id: number, size = ''): Promise<number> {
-	return stockSync(db, kind, id, size);
+	return stockIn(db, kind, id, size);
 }
 
 /**
  * Tambah ke keranjang. Item yang sama (produk + ukuran) → qty bertambah (satu baris saja).
- * Dijalankan dalam transaksi `BEGIN IMMEDIATE`: baca-hitung-tulis tidak bisa disela klik ganda,
+ * Dijalankan dalam transaksi dengan baris keranjang terkunci: baca-hitung-tulis tidak bisa disela klik ganda,
  * dan yang ditulis adalah nilai ABSOLUT (bukan `qty + n`). Indeks unik uq_ci_* jadi pengaman terakhir.
  * `size`: label ukuran (produk) atau pilihan ukuran komponen "12:L|15:M" (bundling).
  */
@@ -148,20 +157,21 @@ export async function addToCart(
 		return { ok: false as const, message: `Jumlah harus 1–${MAX_CART_QTY}` };
 	}
 
-	return transact((tx) => {
-		const chk = checkSize(tx, kind, id, size);
+	return transact(async (tx) => {
+		// kunci keranjang: klik ganda/permintaan serentak pada keranjang yang sama berjalan satu per satu
+		const cart = await getOrCreateCartIn(tx, userId, true);
+		const chk = await checkSize(tx, kind, id, size);
 		if (!chk.ok) return { ok: false as const, message: chk.message };
 		const norm = chk.size;
 
-		const cart = getOrCreateCartSync(tx, userId);
 		const col = kind === 'product' ? cartItems.productId : cartItems.bundleId;
-		const existing = tx
+		const [existing] = await tx
 			.select()
 			.from(cartItems)
 			.where(and(eq(cartItems.cartId, cart.id), eq(col, id), eq(cartItems.size, norm)))
-			.get();
+			.limit(1);
 
-		const max = stockSync(tx, kind, id, norm);
+		const max = await stockIn(tx, kind, id, norm);
 		const target = (existing?.quantity ?? 0) + qty;
 		const where = kind === 'product' && norm ? ` ukuran ${norm}` : '';
 
@@ -182,25 +192,23 @@ export async function addToCart(
 
 		if (existing) {
 			// menambah lagi = jelas ingin membeli, jadi item yang tadinya tidak dicentang ikut dicentang
-			tx.update(cartItems)
+			await tx
+				.update(cartItems)
 				.set({ quantity: target, isSelected: true })
-				.where(eq(cartItems.id, existing.id))
-				.run();
+				.where(eq(cartItems.id, existing.id));
 		} else {
-			tx.insert(cartItems)
-				.values({
-					cartId: cart.id,
-					quantity: target,
-					size: norm,
-					productId: kind === 'product' ? id : null,
-					bundleId: kind === 'bundle' ? id : null
-				})
-				.run();
+			await tx.insert(cartItems).values({
+				cartId: cart.id,
+				quantity: target,
+				size: norm,
+				productId: kind === 'product' ? id : null,
+				bundleId: kind === 'bundle' ? id : null
+			});
 		}
-		tx.update(carts)
+		await tx
+			.update(carts)
 			.set({ updatedAt: new Date().toISOString() })
-			.where(eq(carts.id, cart.id))
-			.run();
+			.where(eq(carts.id, cart.id));
 
 		return { ok: true as const };
 	});
@@ -248,11 +256,10 @@ export async function getCartDetails(userId: number) {
 	}
 	const names = new Map<number, string>();
 	if (pickedIds.size > 0) {
-		for (const r of db
+		for (const r of await db
 			.select({ id: products.id, name: products.name })
 			.from(products)
-			.where(inArray(products.id, [...pickedIds]))
-			.all()) {
+			.where(inArray(products.id, [...pickedIds]))) {
 			names.set(r.id, r.name);
 		}
 	}
@@ -261,7 +268,7 @@ export async function getCartDetails(userId: number) {
 	const bundleWeight = new Map<number, number>();
 	const bundleIdsInCart = [...new Set(items.flatMap((i) => (i.bundleId ? [i.bundleId] : [])))];
 	if (bundleIdsInCart.length > 0) {
-		for (const r of db
+		for (const r of await db
 			.select({
 				bundleId: bundleItems.bundleId,
 				grams: sql<number>`SUM(${bundleItems.quantity} * ${products.weightGrams})`
@@ -269,14 +276,13 @@ export async function getCartDetails(userId: number) {
 			.from(bundleItems)
 			.innerJoin(products, eq(products.id, bundleItems.productId))
 			.where(inArray(bundleItems.bundleId, bundleIdsInCart))
-			.groupBy(bundleItems.bundleId)
-			.all()) {
+			.groupBy(bundleItems.bundleId)) {
 			bundleWeight.set(r.bundleId, Number(r.grams));
 		}
 	}
 
 	// Promo produk yang sedang berlaku: harga keranjang = harga promo (dihitung ulang tiap dimuat, bukan dari klien)
-	const livePromos = getLivePromos(
+	const livePromos = await getLivePromos(
 		db,
 		items.flatMap((i) => (i.productId ? [i.productId] : []))
 	);
@@ -299,8 +305,8 @@ export async function getCartDetails(userId: number) {
 		const image = isProduct ? it.prodImage : it.bundleImage;
 		const active = Boolean(isProduct ? it.prodActive : it.bundleActive);
 		const deleted = Boolean(isProduct ? it.prodDeleted : it.bundleDeleted);
-		const maxStock = stockSync(db, kind, refId, it.size);
-		const sizeOk = checkSize(db, kind, refId, it.size).ok;
+		const maxStock = await stockIn(db, kind, refId, it.size);
+		const sizeOk = (await checkSize(db, kind, refId, it.size)).ok;
 
 		const problem: CartProblem =
 			!active || deleted ? 'nonaktif' : !sizeOk ? 'ukuran' : it.quantity > maxStock ? 'stok' : null;
@@ -371,25 +377,26 @@ export async function updateCartItemQuantity(userId: number, itemId: number, qty
 		return { ok: false as const, message: `Jumlah harus 1–${MAX_CART_QTY}` };
 	}
 
-	return transact((tx) => {
-		const cart = getOrCreateCartSync(tx, userId);
-		const item = tx
+	return transact(async (tx) => {
+		// kunci keranjang agar tidak berebut dengan addToCart / ubah jumlah lain pada keranjang yang sama
+		const cart = await getOrCreateCartIn(tx, userId, true);
+		const [item] = await tx
 			.select()
 			.from(cartItems)
 			.where(and(eq(cartItems.id, itemId), eq(cartItems.cartId, cart.id)))
-			.get();
+			.limit(1);
 
 		if (!item) return { ok: false as const, message: 'Item keranjang tidak ditemukan' };
 
 		const kind: CartKind = item.productId ? 'product' : 'bundle';
-		const max = stockSync(tx, kind, (item.productId ?? item.bundleId)!, item.size);
+		const max = await stockIn(tx, kind, (item.productId ?? item.bundleId)!, item.size);
 
 		if (max <= 0)
 			return { ok: false as const, message: 'Stok habis. Hapus item ini dari keranjang.' };
 		if (qty > max) return { ok: false as const, message: `Stok tersedia hanya ${max}` };
 
 		// nilai absolut, bukan penambahan
-		tx.update(cartItems).set({ quantity: qty }).where(eq(cartItems.id, item.id)).run();
+		await tx.update(cartItems).set({ quantity: qty }).where(eq(cartItems.id, item.id));
 		return { ok: true as const };
 	});
 }

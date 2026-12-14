@@ -51,19 +51,18 @@ export type LivePromo = {
 };
 
 /** Promo yang sedang berlaku untuk kumpulan produk (kunci = id produk). */
-export function getLivePromos(
+export async function getLivePromos(
 	ex: Exec,
 	productIds: number[],
 	now = new Date()
-): Map<number, LivePromo> {
+): Promise<Map<number, LivePromo>> {
 	const out = new Map<number, LivePromo>();
 	if (productIds.length === 0) return out;
-	const rows = ex
+	const rows = await ex
 		.select({ promo: productPromos, price: products.price })
 		.from(productPromos)
 		.innerJoin(products, eq(products.id, productPromos.productId))
-		.where(inArray(productPromos.productId, productIds))
-		.all();
+		.where(inArray(productPromos.productId, productIds));
 	for (const { promo, price } of rows) {
 		if (!promoIsLive(promo, now)) continue;
 		const promoPrice = promoPriceOf(price, promo);
@@ -88,12 +87,12 @@ export type WithPromo<T> = T & {
 };
 
 /** Menambahkan info promo ke baris produk mana pun yang punya `id` dan `price` (satu query untuk seluruh daftar). */
-export function attachPromos<T extends { id: number; price: number }>(
+export async function attachPromos<T extends { id: number; price: number }>(
 	ex: Exec,
 	rows: T[],
 	now = new Date()
-): WithPromo<T>[] {
-	const live = getLivePromos(
+): Promise<WithPromo<T>[]> {
+	const live = await getLivePromos(
 		ex,
 		rows.map((r) => r.id),
 		now
@@ -117,11 +116,12 @@ export function effectivePriceSql(now = new Date()) {
 	const t = now.toISOString();
 	// Kolom ditulis LENGKAP dengan nama tabel: di dalam subquery `product_promos` yang juga punya kolom `id`,
 	// referensi polos "id" akan menunjuk ke tabel promo (bukan produk) dan menghasilkan harga yang salah.
-	const price = sql.raw('"products"."price"');
-	const id = sql.raw('"products"."id"');
+	const price = sql.raw('`products`.`price`');
+	const id = sql.raw('`products`.`id`');
+	// `div` (bukan `/`): pembagian bulat ke bawah seperti Math.floor di promoPriceOf (MySQL `/` menghasilkan desimal)
 	return sql<number>`(${price} - COALESCE((
-		SELECT MAX(0, MIN(
-			CASE WHEN pp.type = 'percent' THEN (${price} * pp.value / 100) ELSE pp.value END,
+		SELECT GREATEST(0, LEAST(
+			CASE WHEN pp.type = 'percent' THEN (${price} * pp.value DIV 100) ELSE pp.value END,
 			${price} - ${MIN_PROMO_PRICE}
 		))
 		FROM product_promos pp
@@ -132,29 +132,28 @@ export function effectivePriceSql(now = new Date()) {
 }
 
 /** Nama paket bundling (belum dihapus) yang memuat produk ini; kosong = bebas dari bundling. */
-export function bundlesContaining(ex: Exec, productId: number): string[] {
-	return ex
+export async function bundlesContaining(ex: Exec, productId: number): Promise<string[]> {
+	const rows = await ex
 		.select({ name: bundles.name })
 		.from(bundleItems)
 		.innerJoin(bundles, eq(bundles.id, bundleItems.bundleId))
-		.where(and(eq(bundleItems.productId, productId), isNull(bundles.deletedAt)))
-		.all()
-		.map((r) => r.name);
+		.where(and(eq(bundleItems.productId, productId), isNull(bundles.deletedAt)));
+	return rows.map((r) => r.name);
 }
 
 /** Produk (dari daftar) yang masih punya promo aktif/terjadwal, dengan nama untuk pesan galat. */
-export function productsWithCurrentPromo(
+export async function productsWithCurrentPromo(
 	ex: Exec,
 	productIds: number[],
 	now = new Date()
-): { id: number; name: string }[] {
+): Promise<{ id: number; name: string }[]> {
 	if (productIds.length === 0) return [];
-	return ex
+	const rows = await ex
 		.select({ id: products.id, name: products.name, promo: productPromos })
 		.from(productPromos)
 		.innerJoin(products, eq(products.id, productPromos.productId))
-		.where(inArray(productPromos.productId, productIds))
-		.all()
+		.where(inArray(productPromos.productId, productIds));
+	return rows
 		.filter((r) => promoIsCurrentOrUpcoming(r.promo, now))
 		.map((r) => ({ id: r.id, name: r.name }));
 }

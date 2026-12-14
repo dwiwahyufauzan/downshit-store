@@ -1,5 +1,6 @@
 import { and, asc, count, eq, inArray, lt } from 'drizzle-orm';
-import { afterCommit, db, transact } from './db';
+import { afterCommit, db, transact, type Tx } from './db';
+import { dbErrno } from './db/retry';
 import {
 	NOW_ISO,
 	bundleItems,
@@ -59,8 +60,43 @@ type ShippingInfo = {
 };
 
 /** Kode pesanan acak bentrok dengan yang sudah ada (indeks unik uq_orders_code) — sangat jarang. */
-const isCodeCollision = (e: unknown) =>
-	/UNIQUE constraint failed: orders\.code/.test(String((e as Error)?.message ?? ''));
+const isCodeCollision = (e: unknown) => {
+	if (dbErrno(e) !== 1062) return false;
+	const x = e as { message?: string; cause?: { message?: string } };
+	return /uq_orders_code/.test(`${x.message ?? ''} ${x.cause?.message ?? ''}`);
+};
+
+/**
+ * Kunci baris paket & produk (urut id: bundling dulu, lalu produk; urutan yang sama di mana-mana menekan deadlock)
+ * sebelum stok diubah. Komponen paket ikut terkunci.
+ */
+async function lockStockRows(tx: Tx, bundleIds: number[], productIds: number[]) {
+	const bIds = [...new Set(bundleIds)].sort((a, b) => a - b);
+	if (bIds.length > 0) {
+		await tx
+			.select({ id: bundles.id })
+			.from(bundles)
+			.where(inArray(bundles.id, bIds))
+			.orderBy(bundles.id)
+			.for('update');
+	}
+	const pIds = new Set(productIds);
+	if (bIds.length > 0) {
+		const comps = await tx
+			.select({ productId: bundleItems.productId })
+			.from(bundleItems)
+			.where(inArray(bundleItems.bundleId, bIds));
+		for (const c of comps) pIds.add(c.productId);
+	}
+	if (pIds.size > 0) {
+		await tx
+			.select({ id: products.id })
+			.from(products)
+			.where(inArray(products.id, [...pIds]))
+			.orderBy(products.id)
+			.for('update');
+	}
+}
 
 export async function createOrderFromCart(userId: number, ship: ShippingInfo) {
 	for (let attempt = 0; ; attempt++) {
@@ -76,13 +112,16 @@ export async function createOrderFromCart(userId: number, ship: ShippingInfo) {
 async function createOrderOnce(userId: number, ship: ShippingInfo) {
 	const cfg = await getSettings();
 
-	return transact((tx) => {
+	return transact(async (tx) => {
+		// kunci baris pengguna: pesanan serentak milik satu pengguna berjalan satu per satu (batas BR-18 & keranjang yang sama
+		// tidak bisa dipakai dua kali)
+		await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+
 		// BR-18: batasi pesanan yang BELUM dibayar (anti-penimbunan stok)
-		const unpaid = tx
+		const [unpaid] = await tx
 			.select({ n: count() })
 			.from(orders)
-			.where(and(eq(orders.userId, userId), eq(orders.status, 'menunggu_pembayaran')))
-			.get();
+			.where(and(eq(orders.userId, userId), eq(orders.status, 'menunggu_pembayaran')));
 
 		if ((unpaid?.n ?? 0) >= cfg.maxUnpaidOrders) {
 			throw new OrderError(
@@ -90,43 +129,56 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 			);
 		}
 
-		const cart = tx.select().from(carts).where(eq(carts.userId, userId)).get();
+		// kunci keranjang: tambah/ubah isi keranjang (addToCart) menunggu sampai pesanan ini selesai
+		const [cart] = await tx
+			.select()
+			.from(carts)
+			.where(eq(carts.userId, userId))
+			.limit(1)
+			.for('update');
 		if (!cart) throw new OrderError('Keranjang belanja kosong');
 
-		const all = tx.select().from(cartItems).where(eq(cartItems.cartId, cart.id)).all();
+		const all = await tx
+			.select()
+			.from(cartItems)
+			.where(eq(cartItems.cartId, cart.id))
+			.orderBy(cartItems.id);
 		if (all.length === 0) throw new OrderError('Keranjang belanja kosong');
 		// hanya baris yang dicentang yang dipesan; sisanya tetap di keranjang
 		const lines = all.filter((ln) => ln.isSelected);
 		if (lines.length === 0) throw new OrderError('Pilih minimal satu item untuk di-checkout');
+
+		// kunci semua baris stok yang akan dikurangi (urut id) sebelum dibaca/dikurangi: tidak ada oversell antar pesanan serentak
+		await lockStockRows(
+			tx,
+			lines.flatMap((ln) => (ln.bundleId ? [ln.bundleId] : [])),
+			lines.flatMap((ln) => (ln.productId ? [ln.productId] : []))
+		);
 
 		const shippingCost = ship.shipping?.cost ?? cfg.shippingCost;
 		const code = generateOrderCode();
 		// BR-17: batas bayar dari pengaturan toko
 		const expiresAt = new Date(Date.now() + cfg.paymentDeadlineHours * 3_600_000).toISOString();
 
-		const createdOrder = tx
-			.insert(orders)
-			.values({
-				code,
-				userId,
-				status: 'menunggu_pembayaran',
-				subtotal: 0,
-				shippingCost,
-				total: 0,
-				recipientName: ship.recipientName,
-				recipientPhone: ship.recipientPhone,
-				shippingAddress: ship.shippingAddress,
-				shippingPostalCode: ship.addressParts?.postalCode ?? null,
-				shippingVillageCode: ship.villageCode ?? null,
-				shippingService: ship.shipping?.service ?? null,
-				shippingEtd: ship.shipping?.etd ?? null,
-				notes: ship.notes ?? null,
-				expiresAt
-			})
-			.returning()
-			.get();
+		const [created] = await tx.insert(orders).values({
+			code,
+			userId,
+			status: 'menunggu_pembayaran',
+			subtotal: 0,
+			shippingCost,
+			total: 0,
+			recipientName: ship.recipientName,
+			recipientPhone: ship.recipientPhone,
+			shippingAddress: ship.shippingAddress,
+			shippingPostalCode: ship.addressParts?.postalCode ?? null,
+			shippingVillageCode: ship.villageCode ?? null,
+			shippingService: ship.shipping?.service ?? null,
+			shippingEtd: ship.shipping?.etd ?? null,
+			notes: ship.notes ?? null,
+			expiresAt
+		});
 
-		const orderId = createdOrder.id;
+		const orderId = created.insertId;
 		const meta = { type: 'penjualan', refType: 'order', refId: orderId, by: userId } as const;
 		let subtotal = 0;
 		// bagian subtotal yang berhak voucher: produk satuan non-eksklusif saja (paket bundling tidak pernah)
@@ -134,76 +186,78 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 
 		for (const ln of lines) {
 			if (ln.productId) {
-				const p = tx.select().from(products).where(eq(products.id, ln.productId)).get();
+				const [p] = await tx.select().from(products).where(eq(products.id, ln.productId)).limit(1);
 				if (!p || !p.isActive || p.deletedAt) {
 					throw new OrderError(`Produk "${p?.name ?? 'item'}" sudah tidak tersedia`);
 				}
-				const chk = checkSize(tx, 'product', p.id, ln.size);
+				const chk = await checkSize(tx, 'product', p.id, ln.size);
 				if (!chk.ok) throw new OrderError(`${p.name}: ${chk.message}`);
-				if (!decreaseProductStock(tx, p.id, ln.quantity, meta, ln.size)) {
+				if (!(await decreaseProductStock(tx, p.id, ln.quantity, meta, ln.size))) {
 					throw new OrderError(
 						`Stok produk "${p.name}"${ln.size ? ` ukuran ${ln.size}` : ''} tidak mencukupi`
 					);
 				}
 
 				// harga promo yang sedang berlaku dikunci ke pesanan (snapshot); produk promo tidak ikut voucher diskon
-				const promo = getLivePromos(tx, [p.id]).get(p.id);
+				const promo = (await getLivePromos(tx, [p.id])).get(p.id);
 				const unitPrice = promo?.promoPrice ?? p.price;
 				const lineSubtotal = unitPrice * ln.quantity;
 				subtotal += lineSubtotal;
 				if (p.voucherEligible && !promo) voucherBase += lineSubtotal;
-				tx.insert(orderItems)
-					.values({
-						orderId,
-						itemType: 'product',
-						productId: p.id,
-						itemName: p.name,
-						unitPrice,
-						quantity: ln.quantity,
-						subtotal: lineSubtotal,
-						size: ln.size
-					})
-					.run();
+				await tx.insert(orderItems).values({
+					orderId,
+					itemType: 'product',
+					productId: p.id,
+					itemName: p.name,
+					unitPrice,
+					quantity: ln.quantity,
+					subtotal: lineSubtotal,
+					size: ln.size
+				});
 			} else if (ln.bundleId) {
-				const b = tx.select().from(bundles).where(eq(bundles.id, ln.bundleId)).get();
+				const [b] = await tx.select().from(bundles).where(eq(bundles.id, ln.bundleId)).limit(1);
 				if (!b || !b.isActive || b.deletedAt) {
 					throw new OrderError(`Paket bundling "${b?.name ?? 'paket'}" sudah tidak tersedia`);
 				}
-				const chk = checkSize(tx, 'bundle', b.id, ln.size);
+				const chk = await checkSize(tx, 'bundle', b.id, ln.size);
 				if (!chk.ok) throw new OrderError(`Paket "${b.name}": ${chk.message}`);
 				const picked = decodeSelection(ln.size);
-				if (!decreaseBundleStock(tx, b.id, ln.quantity, meta)) {
+				if (!(await decreaseBundleStock(tx, b.id, ln.quantity, meta))) {
 					throw new OrderError(`Stok paket bundling "${b.name}" tidak mencukupi`);
 				}
 
 				const lineSubtotal = b.price * ln.quantity;
 				subtotal += lineSubtotal;
-				const oi = tx
-					.insert(orderItems)
-					.values({
-						orderId,
-						itemType: 'bundle',
-						bundleId: b.id,
-						itemName: b.name,
-						unitPrice: b.price,
-						quantity: ln.quantity,
-						subtotal: lineSubtotal,
-						size: ln.size
-					})
-					.returning()
-					.get();
+				const [oi] = await tx.insert(orderItems).values({
+					orderId,
+					itemType: 'bundle',
+					bundleId: b.id,
+					itemName: b.name,
+					unitPrice: b.price,
+					quantity: ln.quantity,
+					subtotal: lineSubtotal,
+					size: ln.size
+				});
 
 				// BR-06: stok tiap produk komponen ikut berkurang; simpan snapshot untuk pembatalan
-				const comps = tx.select().from(bundleItems).where(eq(bundleItems.bundleId, b.id)).all();
+				const comps = await tx
+					.select()
+					.from(bundleItems)
+					.where(eq(bundleItems.bundleId, b.id))
+					.orderBy(bundleItems.id);
 				if (comps.length === 0) throw new OrderError(`Paket "${b.name}" tidak valid (tanpa isi)`);
 				for (const c of comps) {
 					const requiredQty = c.quantity * ln.quantity;
-					const cp = tx.select().from(products).where(eq(products.id, c.productId)).get();
+					const [cp] = await tx
+						.select()
+						.from(products)
+						.where(eq(products.id, c.productId))
+						.limit(1);
 					if (!cp || !cp.isActive || cp.deletedAt) {
 						throw new OrderError(`Komponen paket "${b.name}" sudah tidak tersedia`);
 					}
 					const compSize = picked[c.productId] ?? '';
-					const ok = decreaseProductStock(
+					const ok = await decreaseProductStock(
 						tx,
 						c.productId,
 						requiredQty,
@@ -216,14 +270,12 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 						);
 					}
 
-					tx.insert(orderItemComponents)
-						.values({
-							orderItemId: oi.id,
-							productId: c.productId,
-							quantity: requiredQty,
-							size: compSize
-						})
-						.run();
+					await tx.insert(orderItemComponents).values({
+						orderItemId: oi.insertId,
+						productId: c.productId,
+						quantity: requiredQty,
+						size: compSize
+					});
 				}
 			}
 		}
@@ -231,22 +283,26 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 		// Voucher: maks. satu diskon barang + satu ongkir. Rencananya dihitung dengan fungsi yang SAMA dengan pratinjau
 		// checkout, lalu kuota tiap voucher diambil atomik di sini (gagal = seluruh pesanan dibatalkan).
 		const codes = ship.voucherCodes ?? (ship.voucherCode ? [ship.voucherCode] : []);
-		const plan = planVouchers(
+		const plan = await planVouchers(
 			tx,
 			userId,
 			{ eligibleSubtotal: voucherBase, cartSubtotal: subtotal, shippingCost },
 			{ codes, auto: ship.autoVouchers ?? { items: false, shipping: false } }
 		);
 		if (plan.error) throw new OrderError(plan.error);
-		for (const picked of [plan.items, plan.shipping]) {
-			if (picked && !redeemVoucher(tx, picked.voucher.id, userId, orderId)) {
+		// kuota diambil urut id voucher (kunci baris berurutan menekan deadlock antar pesanan serentak)
+		const picks = [plan.items, plan.shipping].flatMap((v) => (v ? [v] : []));
+		picks.sort((a, b) => a.voucher.id - b.voucher.id);
+		for (const picked of picks) {
+			if (!(await redeemVoucher(tx, picked.voucher.id, userId, orderId))) {
 				throw new OrderError('Kuota voucher ini baru saja habis.');
 			}
 		}
 		const discount = plan.items?.discount ?? 0;
 		const shippingDiscount = plan.shipping?.discount ?? 0;
 		const total = subtotal - discount + shippingCost - shippingDiscount;
-		tx.update(orders)
+		await tx
+			.update(orders)
 			.set({
 				subtotal,
 				total,
@@ -255,31 +311,28 @@ async function createOrderOnce(userId: number, ship: ShippingInfo) {
 				shippingDiscount,
 				shippingVoucherCode: plan.shipping?.voucher.code ?? null
 			})
-			.where(eq(orders.id, orderId))
-			.run();
+			.where(eq(orders.id, orderId));
 		// BR-20: TIDAK ada baris payments di sini; satu baris dibuat per unggahan bukti (order-flow)
-		tx.insert(shipments).values({ orderId, status: 'belum_dikirim' }).run();
-		tx.delete(cartItems)
-			.where(
-				inArray(
-					cartItems.id,
-					lines.map((ln) => ln.id)
-				)
+		await tx.insert(shipments).values({ orderId, status: 'belum_dikirim' });
+		await tx.delete(cartItems).where(
+			inArray(
+				cartItems.id,
+				lines.map((ln) => ln.id)
 			)
-			.run();
+		);
 
 		if (ship.saveToProfile) {
-			tx.update(users)
+			await tx
+				.update(users)
 				.set({
 					phone: ship.recipientPhone,
 					...addressColumns(ship.addressParts ?? null, ship.villageCode ?? null),
 					...(ship.addressParts ? {} : { address: ship.shippingAddress })
 				})
-				.where(eq(users.id, userId))
-				.run();
+				.where(eq(users.id, userId));
 		}
 
-		logActivity(
+		await logActivity(
 			userId,
 			'order.create',
 			'order',
@@ -307,8 +360,11 @@ export async function cancelOrder(
 ) {
 	// transaksi online yang belum dibayar ikut dibatalkan di Midtrans (VA/kode bayar langsung tidak berlaku)
 	const gatewayToCancel: string[] = [];
-	await transact((tx) => {
-		const o = tx.select().from(orders).where(eq(orders.id, orderId)).get();
+	await transact(async (tx) => {
+		gatewayToCancel.length = 0; // callback bisa diulang (deadlock): jangan menumpuk
+		// kunci baris pesanan: dua pembatalan serentak (atau batal vs konfirmasi bayar) berurutan, jadi stok & kuota voucher
+		// tidak pernah dikembalikan dua kali; status dibaca SETELAH terkunci
+		const [o] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1).for('update');
 		if (!o) throw new OrderError('Pesanan tidak ditemukan', 'not_found');
 
 		if (actor.role === 'konsumen' && o.userId !== actor.id) {
@@ -326,52 +382,83 @@ export async function cancelOrder(
 		}
 
 		const meta = { type: 'pembatalan', refType: 'order', refId: orderId, by: actor.id } as const;
-		const items = tx.select().from(orderItems).where(eq(orderItems.orderId, orderId)).all();
+		const items = await tx
+			.select()
+			.from(orderItems)
+			.where(eq(orderItems.orderId, orderId))
+			.orderBy(orderItems.id);
 
+		// komponen paket dari snapshot pesanan (bukan komposisi paket saat ini)
+		const compsOf = new Map<number, (typeof orderItemComponents.$inferSelect)[]>();
 		for (const it of items) {
-			if (it.itemType === 'product' && it.productId) {
-				increaseProductStock(tx, it.productId, it.quantity, meta, it.size);
-			} else if (it.itemType === 'bundle' && it.bundleId) {
-				increaseBundleStock(tx, it.bundleId, it.quantity, meta);
-				const comps = tx
+			if (it.itemType !== 'bundle') continue;
+			compsOf.set(
+				it.id,
+				await tx
 					.select()
 					.from(orderItemComponents)
 					.where(eq(orderItemComponents.orderItemId, it.id))
-					.all();
-				for (const c of comps) increaseProductStock(tx, c.productId, c.quantity, meta, c.size);
+					.orderBy(orderItemComponents.id)
+			);
+		}
+
+		// kunci baris stok (urut id) sebelum dikembalikan, urutan yang sama dengan createOrder
+		await lockStockRows(
+			tx,
+			items.flatMap((it) => (it.itemType === 'bundle' && it.bundleId ? [it.bundleId] : [])),
+			items.flatMap((it) => [
+				...(it.itemType === 'product' && it.productId ? [it.productId] : []),
+				...(compsOf.get(it.id) ?? []).map((c) => c.productId)
+			])
+		);
+
+		for (const it of items) {
+			if (it.itemType === 'product' && it.productId) {
+				await increaseProductStock(tx, it.productId, it.quantity, meta, it.size);
+			} else if (it.itemType === 'bundle' && it.bundleId) {
+				await increaseBundleStock(tx, it.bundleId, it.quantity, meta);
+				for (const c of compsOf.get(it.id) ?? []) {
+					await increaseProductStock(tx, c.productId, c.quantity, meta, c.size);
+				}
 			}
 		}
 
 		// BR-20: pembayaran sudah dikonfirmasi → refund manual dicatat; bukti yang menunggu → ditolak
-		const pays = tx.select().from(payments).where(eq(payments.orderId, orderId)).all();
+		// (baris pembayaran dikunci setelah baris pesanan: urutan yang sama dengan konfirmasi/penolakan bayar)
+		const pays = await tx
+			.select()
+			.from(payments)
+			.where(eq(payments.orderId, orderId))
+			.orderBy(payments.id)
+			.for('update');
 		for (const p of pays) {
 			if (p.status === 'dikonfirmasi') {
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({ status: 'dikembalikan', note: `Pesanan dibatalkan: ${reason}`.slice(0, 255) })
-					.where(eq(payments.id, p.id))
-					.run();
+					.where(eq(payments.id, p.id));
 			} else if (p.status === 'menunggu') {
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({ status: 'ditolak', note: PAYMENT_NOTE_ORDER_CANCELLED })
-					.where(eq(payments.id, p.id))
-					.run();
+					.where(eq(payments.id, p.id));
 				if (p.gatewayOrderId) gatewayToCancel.push(p.gatewayOrderId);
 			}
 		}
 
-		releaseVoucher(tx, orderId); // kuota voucher kembali (juga untuk pesanan kedaluwarsa)
+		await releaseVoucher(tx, orderId); // kuota voucher kembali (juga untuk pesanan kedaluwarsa)
 
-		tx.update(orders)
+		await tx
+			.update(orders)
 			.set({
 				status: 'dibatalkan',
 				cancelReason: reason.slice(0, 255),
 				cancelledAt: new Date().toISOString(),
 				updatedAt: NOW_ISO
 			})
-			.where(eq(orders.id, orderId))
-			.run();
+			.where(eq(orders.id, orderId));
 
-		logActivity(
+		await logActivity(
 			actor.id,
 			'order.cancel',
 			'order',

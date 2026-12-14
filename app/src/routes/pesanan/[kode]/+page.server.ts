@@ -134,7 +134,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 	return {
 		order,
 		// Produk pada pesanan selesai yang bisa diulas (beserta ulasan yang sudah ditulis)
-		reviewables: order.status === 'selesai' ? getOrderReviewables(db, order.id) : [],
+		reviewables: order.status === 'selesai' ? await getOrderReviewables(db, order.id) : [],
 		items: enrichedItems,
 		payment,
 		gatewayPayment,
@@ -161,7 +161,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 export const actions: Actions = {
 	ulas: async ({ request, params, locals }) => {
 		const user = requireRole(locals, 'konsumen');
-		if (rateLimit(`review|${user.id}`, 20, 60_000)) {
+		if (await rateLimit(`review|${user.id}`, 20, 60_000)) {
 			return fail(429, { message: 'Terlalu sering mengirim ulasan. Coba lagi sebentar.' });
 		}
 
@@ -201,7 +201,7 @@ export const actions: Actions = {
 	bayar: async ({ request, params, locals }) => {
 		const user = requireRole(locals, 'konsumen');
 
-		if (rateLimit(`upload|${user.id}`, 10, 60_000)) {
+		if (await rateLimit(`upload|${user.id}`, 10, 60_000)) {
 			return fail(429, { message: 'Terlalu sering mengunggah. Coba lagi sebentar.' });
 		}
 
@@ -244,7 +244,7 @@ export const actions: Actions = {
 
 	bayarOnline: async ({ request, params, locals }) => {
 		const user = requireRole(locals, 'konsumen');
-		if (rateLimit(`payonline|${user.id}`, 10, 60_000)) {
+		if (await rateLimit(`payonline|${user.id}`, 10, 60_000)) {
 			return fail(429, { message: 'Terlalu sering. Coba lagi sebentar.' });
 		}
 

@@ -2,7 +2,7 @@
 # Salin arsip backup ke penyimpanan DI LUAR server memakai rclone (S3, Backblaze B2, Google Drive, SFTP, ...),
 # lalu pastikan berkasnya benar-benar ada di sana dengan ukuran yang sama. Dipanggil otomatis oleh backup.sh
 # bila OFFSITE_RCLONE_REMOTE terisi; bisa juga dijalankan sendiri:
-#   bash deploy/scripts/offsite.sh <db-*.sqlite.gz> [uploads-*.tar.gz]
+#   bash deploy/scripts/offsite.sh <db-*.sql.gz> [uploads-*.tar.gz]
 #
 # Variabel (di .env server atau lingkungan):
 #   OFFSITE_RCLONE_REMOTE   tujuan rclone, mis. "b2:nama-bucket/downshit" (wajib)
@@ -36,8 +36,9 @@ for f in "$@"; do
   log "offsite OK  $name ($want byte) -> $REMOTE"
 done
 
-# retensi di tujuan (hanya berkas arsip kita; cadangan lain di bucket yang sama tidak disentuh)
+# retensi di tujuan (hanya berkas arsip kita; cadangan lain di bucket yang sama tidak disentuh).
+# db-*.sqlite.gz = arsip era SQLite: ikut kedaluwarsa sesuai retensi yang sama.
 if [ "$KEEP" -gt 0 ] 2>/dev/null; then
-  "$RCLONE" delete "$REMOTE" --min-age "${KEEP}d" --include 'db-*.sqlite.gz' --include 'uploads-*.tar.gz' \
+  "$RCLONE" delete "$REMOTE" --min-age "${KEEP}d" --include 'db-*.sql.gz' --include 'db-*.sqlite.gz' --include 'uploads-*.tar.gz' \
     || log "peringatan: pembersihan retensi offsite gagal (arsip baru tetap aman)"
 fi

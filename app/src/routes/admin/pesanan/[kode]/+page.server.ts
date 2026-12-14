@@ -40,7 +40,7 @@ export const load = async ({ params, locals, url }) => {
 		.where(eq(users.id, o.userId))
 		.limit(1);
 
-	const itemsWithComps = getOrderItemsWithComponents(o.id);
+	const itemsWithComps = await getOrderItemsWithComponents(o.id);
 
 	const paymentRows = await db
 		.select()

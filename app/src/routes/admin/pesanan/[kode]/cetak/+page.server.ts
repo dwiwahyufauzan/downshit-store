@@ -46,7 +46,7 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			shippingVoucherCode: order.shippingVoucherCode,
 			total: order.total
 		},
-		items: getOrderItemsWithComponents(order.id),
+		items: await getOrderItemsWithComponents(order.id),
 		paymentStatus: latestPayment?.status ?? 'belum_bayar',
 		shipment: shipment ?? null,
 		store: { name: settings.storeName, whatsapp: settings.whatsapp }

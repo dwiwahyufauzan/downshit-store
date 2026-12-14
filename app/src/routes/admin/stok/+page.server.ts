@@ -130,11 +130,12 @@ export const actions = {
 		const { kind, id, size, newStock, note } = parsed.data;
 
 		try {
-			const r = await transact((tx) => {
-				// Item sudah dihapus (soft delete) tidak boleh disesuaikan
-				const row =
+			const r = await transact(async (tx) => {
+				// Item sudah dihapus (soft delete) tidak boleh disesuaikan.
+				// Dikunci (for update): stok "sebelum" yang dilaporkan + selisih harus sama dengan yang ditulis setStock*
+				const [row] =
 					kind === 'product'
-						? tx
+						? await tx
 								.select({
 									name: products.name,
 									deletedAt: products.deletedAt,
@@ -142,12 +143,14 @@ export const actions = {
 								})
 								.from(products)
 								.where(eq(products.id, id))
-								.get()
-						: tx
+								.limit(1)
+								.for('update')
+						: await tx
 								.select({ name: bundles.name, deletedAt: bundles.deletedAt, stock: bundles.stock })
 								.from(bundles)
 								.where(eq(bundles.id, id))
-								.get();
+								.limit(1)
+								.for('update');
 				if (!row || row.deletedAt) {
 					throw new Error(
 						kind === 'product' ? 'Produk tidak ditemukan' : 'Bundling tidak ditemukan'
@@ -158,7 +161,7 @@ export const actions = {
 				let before = row.stock;
 				let label = row.name;
 				if (kind === 'product') {
-					const sizes = getSizes(tx, id);
+					const sizes = await getSizes(tx, id);
 					if (sizes.length > 0) {
 						if (!size) throw new SizeInputError('Pilih ukuran yang stoknya disesuaikan.');
 						const target = sizes.find((s) => s.label === size);
@@ -174,11 +177,11 @@ export const actions = {
 
 				const diff =
 					kind === 'product'
-						? setProductStock(tx, id, newStock, admin.id, note, size)
-						: setBundleStock(tx, id, newStock, admin.id, note);
+						? await setProductStock(tx, id, newStock, admin.id, note, size)
+						: await setBundleStock(tx, id, newStock, admin.id, note);
 
 				if (diff !== 0) {
-					logActivity(
+					await logActivity(
 						admin.id,
 						'stock.adjust',
 						kind,

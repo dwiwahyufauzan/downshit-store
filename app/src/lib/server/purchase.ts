@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { getSizesFor } from './sizes';
-import { transact } from './db';
+import { transact, type Tx } from './db';
+import { dbErrno } from './db/retry';
 import { NOW_ISO, products, purchaseItems, purchases } from './db/schema';
 import { nextPurchaseCode } from './codes';
 import { increaseProductStock, removeProductStock } from './stock';
@@ -32,16 +33,45 @@ const movementMeta = (purchaseId: number, code: string, by: number) => ({
  * (stok naik + mutasi `pembelian` + purchase_items) → log. Gagal di tengah = rollback total
  * (stok tak berubah, tidak ada baris purchases). Item diurutkan menurut productId (pola kunci konsisten).
  */
-export function createPurchase(adminId: number, input: PurchaseInput) {
+export async function createPurchase(adminId: number, input: PurchaseInput) {
 	const items = [...input.items]
 		.map((i) => ({ ...i, size: i.size ?? '' }))
 		.sort((a, b) => a.productId - b.productId || a.size.localeCompare(b.size));
 	const total = items.reduce((s, i) => s + i.quantity * i.unitCost, 0);
 	const status = input.status ?? 'diterima';
 
-	return transact((tx) => {
-		// Semua produk harus ada dan belum dihapus (cegah error foreign key = 500)
-		const found = tx
+	return transact(async (tx) => {
+		// Header dibuat SEBELUM mengunci produk: transaksi yang menabrak kode (menunggu di indeks unik) belum memegang
+		// kunci produk, jadi tidak saling tunggu dengan pemenangnya. Kode dihitung dari jumlah pembelian hari ini;
+		// pembelian serentak bisa menghitung kode yang sama → tabrakan unik (1062) diulang dengan kode baru
+		// (kegagalan satu statement tidak membatalkan transaksi MySQL).
+		let code: string;
+		let purchaseId: number;
+		for (let attempt = 1; ; attempt++) {
+			code = await nextPurchaseCode(tx);
+			try {
+				const [res] = await tx.insert(purchases).values({
+					code,
+					supplierName: input.supplierName ?? null,
+					purchaseDate: input.purchaseDate,
+					totalCost: total,
+					note: input.note ?? null,
+					status,
+					receivedAt: status === 'diterima' ? NOW_ISO : null,
+					createdBy: adminId
+				});
+				purchaseId = Number(res.insertId);
+				break;
+			} catch (e) {
+				if (dbErrno(e) !== 1062 || attempt >= 10) throw e;
+			}
+		}
+		const p = { id: purchaseId };
+
+		// Semua produk harus ada dan belum dihapus (cegah error foreign key = 500).
+		// Kunci baris produk menurut id menaik (sama dengan urutan item): daftar ukuran yang divalidasi di bawah
+		// tidak boleh berubah sebelum stok ditambahkan, dan urutan seragam menekan deadlock antar pembelian
+		const found = await tx
 			.select({ id: products.id, name: products.name })
 			.from(products)
 			.where(
@@ -53,7 +83,8 @@ export function createPurchase(adminId: number, input: PurchaseInput) {
 					isNull(products.deletedAt)
 				)
 			)
-			.all();
+			.orderBy(products.id)
+			.for('update');
 		if (found.length !== new Set(items.map((i) => i.productId)).size) {
 			throw new PurchaseRuleError(
 				'Ada produk dalam daftar yang tidak ditemukan atau sudah dihapus.'
@@ -61,7 +92,7 @@ export function createPurchase(adminId: number, input: PurchaseInput) {
 		}
 
 		// Produk ber-ukuran wajib menyebut ukuran yang ada; produk tanpa ukuran tidak boleh menyebutnya
-		const sizesOf = getSizesFor(
+		const sizesOf = await getSizesFor(
 			tx,
 			found.map((f) => f.id)
 		);
@@ -80,25 +111,9 @@ export function createPurchase(adminId: number, input: PurchaseInput) {
 			}
 		}
 
-		const code = nextPurchaseCode(tx);
-		const p = tx
-			.insert(purchases)
-			.values({
-				code,
-				supplierName: input.supplierName ?? null,
-				purchaseDate: input.purchaseDate,
-				totalCost: total,
-				note: input.note ?? null,
-				status,
-				receivedAt: status === 'diterima' ? NOW_ISO : null,
-				createdBy: adminId
-			})
-			.returning({ id: purchases.id })
-			.get();
-
 		for (const it of items) {
 			if (status === 'diterima') {
-				increaseProductStock(
+				await increaseProductStock(
 					tx,
 					it.productId,
 					it.quantity,
@@ -106,18 +121,16 @@ export function createPurchase(adminId: number, input: PurchaseInput) {
 					it.size
 				);
 			}
-			tx.insert(purchaseItems)
-				.values({
-					purchaseId: p.id,
-					productId: it.productId,
-					size: it.size,
-					quantity: it.quantity,
-					unitCost: it.unitCost
-				})
-				.run();
+			await tx.insert(purchaseItems).values({
+				purchaseId: p.id,
+				productId: it.productId,
+				size: it.size,
+				quantity: it.quantity,
+				unitCost: it.unitCost
+			});
 		}
 
-		logActivity(
+		await logActivity(
 			adminId,
 			'purchase.create',
 			'purchase',
@@ -129,28 +142,29 @@ export function createPurchase(adminId: number, input: PurchaseInput) {
 	});
 }
 
-function loadPurchase(tx: Parameters<Parameters<typeof transact>[0]>[0], id: number) {
-	const p = tx.select().from(purchases).where(eq(purchases.id, id)).get();
+async function loadPurchase(tx: Tx, id: number) {
+	// Kunci pembelian: status dibaca lalu diubah (diterima/dibatalkan); tanpa kunci, terima/batal ganda menambah/menarik stok dua kali
+	const [p] = await tx.select().from(purchases).where(eq(purchases.id, id)).limit(1).for('update');
 	if (!p) throw new PurchaseRuleError('Pembelian tidak ditemukan.');
-	const rows = tx
-		.select({
-			productId: purchaseItems.productId,
-			size: purchaseItems.size,
-			quantity: purchaseItems.quantity,
-			name: products.name
-		})
-		.from(purchaseItems)
-		.innerJoin(products, eq(products.id, purchaseItems.productId))
-		.where(eq(purchaseItems.purchaseId, id))
-		.all()
-		.sort((a, b) => a.productId - b.productId || a.size.localeCompare(b.size));
+	const rows = (
+		await tx
+			.select({
+				productId: purchaseItems.productId,
+				size: purchaseItems.size,
+				quantity: purchaseItems.quantity,
+				name: products.name
+			})
+			.from(purchaseItems)
+			.innerJoin(products, eq(products.id, purchaseItems.productId))
+			.where(eq(purchaseItems.purchaseId, id))
+	).sort((a, b) => a.productId - b.productId || a.size.localeCompare(b.size));
 	return { p, rows };
 }
 
 /** Barang pesanan sudah tiba: stok naik per baris (satu transaksi) dan status menjadi 'diterima'. */
-export function receivePurchase(adminId: number, id: number) {
-	return transact((tx) => {
-		const { p, rows } = loadPurchase(tx, id);
+export async function receivePurchase(adminId: number, id: number) {
+	return transact(async (tx) => {
+		const { p, rows } = await loadPurchase(tx, id);
 		if (p.status !== 'dipesan') {
 			throw new PurchaseRuleError(
 				p.status === 'diterima'
@@ -159,7 +173,7 @@ export function receivePurchase(adminId: number, id: number) {
 			);
 		}
 		for (const r of rows) {
-			increaseProductStock(
+			await increaseProductStock(
 				tx,
 				r.productId,
 				r.quantity,
@@ -167,11 +181,11 @@ export function receivePurchase(adminId: number, id: number) {
 				r.size
 			);
 		}
-		tx.update(purchases)
+		await tx
+			.update(purchases)
 			.set({ status: 'diterima', receivedAt: NOW_ISO })
-			.where(eq(purchases.id, id))
-			.run();
-		logActivity(
+			.where(eq(purchases.id, id));
+		await logActivity(
 			adminId,
 			'purchase.receive',
 			'purchase',
@@ -188,15 +202,15 @@ export function receivePurchase(adminId: number, id: number) {
  * 'diterima' → stok setiap baris ditarik kembali; bila sebagian sudah terjual (stok kurang) seluruh
  * pembatalan ditolak dan tidak ada yang berubah.
  */
-export function cancelPurchase(adminId: number, id: number, reason?: string | null) {
-	return transact((tx) => {
-		const { p, rows } = loadPurchase(tx, id);
+export async function cancelPurchase(adminId: number, id: number, reason?: string | null) {
+	return transact(async (tx) => {
+		const { p, rows } = await loadPurchase(tx, id);
 		if (p.status === 'dibatalkan') throw new PurchaseRuleError('Pembelian ini sudah dibatalkan.');
 
 		const reverse = p.status === 'diterima';
 		if (reverse) {
 			for (const r of rows) {
-				const ok = removeProductStock(
+				const ok = await removeProductStock(
 					tx,
 					r.productId,
 					r.quantity,
@@ -217,11 +231,11 @@ export function cancelPurchase(adminId: number, id: number, reason?: string | nu
 				}
 			}
 		}
-		tx.update(purchases)
+		await tx
+			.update(purchases)
 			.set({ status: 'dibatalkan', cancelledAt: NOW_ISO, cancelNote: reason?.trim() || null })
-			.where(eq(purchases.id, id))
-			.run();
-		logActivity(
+			.where(eq(purchases.id, id));
+		await logActivity(
 			adminId,
 			'purchase.cancel',
 			'purchase',

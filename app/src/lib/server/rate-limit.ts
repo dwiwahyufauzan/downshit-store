@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { RowDataPacket } from 'mysql2/promise';
 import { and, count, eq, gt, lt } from 'drizzle-orm';
 import { db } from './db';
 import { loginAttempts, rateHits } from './db/schema';
@@ -25,7 +27,8 @@ export async function clearFailures(identifier: string) {
 
 export async function purgeOldAttempts(): Promise<number> {
 	const cutoff = new Date(Date.now() - 24 * 3600_000).toISOString();
-	return db.delete(loginAttempts).where(lt(loginAttempts.createdAt, cutoff)).run().changes;
+	const [res] = await db.delete(loginAttempts).where(lt(loginAttempts.createdAt, cutoff));
+	return res.affectedRows;
 }
 
 export const purgeOld = purgeOldAttempts;
@@ -34,47 +37,62 @@ export const purgeOld = purgeOldAttempts;
 
 let sincePurge = 0;
 
+/** Lama maksimum menunggu giliran kunci (detik); lewat dari ini permintaan dianggap diblokir. */
+const LOCK_WAIT_S = 5;
+
 /**
  * Mengembalikan `true` bila DIBLOKIR (sudah `max` permintaan dalam `windowMs`).
  * Hitungan ada di tabel `rate_hits` sehingga dibagi antar-proses/instance yang memakai database yang sama
- * dan tidak hilang saat restart. Sinkron (better-sqlite3) dan atomik (BEGIN IMMEDIATE): dua permintaan
- * bersamaan tidak bisa sama-sama lolos di batas. Permintaan yang diblokir tidak menambah hitungan.
+ * dan tidak hilang saat restart. Hitung-lalu-tambah dibuat atomik per kunci dengan kunci bernama MySQL
+ * (`GET_LOCK`, berlaku lintas koneksi dan proses): dua permintaan bersamaan tidak bisa sama-sama lolos di
+ * batas. Permintaan yang diblokir tidak menambah hitungan.
  */
-export function rateLimit(key: string, max: number, windowMs: number): boolean {
-	const now = Date.now();
-	const blocked = db.transaction(
-		(tx) => {
-			const since = now - windowMs;
-			tx.delete(rateHits)
-				.where(and(eq(rateHits.key, key), lt(rateHits.at, since)))
-				.run();
-			const hit = tx.select({ n: count() }).from(rateHits).where(eq(rateHits.key, key)).get();
-			if ((hit?.n ?? 0) >= max) return true;
-			tx.insert(rateHits).values({ key, at: now }).run();
-			return false;
-		},
-		{ behavior: 'immediate' }
-	);
+export async function rateLimit(key: string, max: number, windowMs: number): Promise<boolean> {
+	// Tabel ini tidak punya baris yang bisa dikunci untuk kunci baru (READ COMMITTED tanpa gap lock),
+	// jadi urutan hitung→tambah diserialisasi lewat kunci bernama per `key` pada satu koneksi khusus (autocommit).
+	const lockName = `rl:${createHash('sha1').update(key).digest('hex')}`; // GET_LOCK maks. 64 karakter
+	const conn = await db.$client.getConnection();
+	let blocked: boolean;
+	try {
+		const [got] = await conn.query<RowDataPacket[]>('select get_lock(?, ?) as ok', [
+			lockName,
+			LOCK_WAIT_S
+		]);
+		if (!got[0]?.ok) return true; // gagal mendapat giliran (beban sangat tinggi): tolak, bukan loloskan
+		try {
+			const now = Date.now();
+			await conn.query('delete from rate_hits where `key` = ? and `at` < ?', [key, now - windowMs]);
+			const [hit] = await conn.query<RowDataPacket[]>(
+				'select count(*) as n from rate_hits where `key` = ?',
+				[key]
+			);
+			blocked = Number(hit[0]?.n ?? 0) >= max;
+			if (!blocked)
+				await conn.query('insert into rate_hits (`key`, `at`) values (?, ?)', [key, now]);
+		} finally {
+			await conn.query('select release_lock(?)', [lockName]);
+		}
+	} finally {
+		conn.release();
+	}
 
 	// kunci yang tidak pernah dipakai lagi tidak terhapus oleh pembersihan per kunci di atas
 	if (++sincePurge >= 500) {
 		sincePurge = 0;
-		purgeRateHits();
+		await purgeRateHits();
 	}
 	return blocked;
 }
 
 /** Hapus catatan lebih dari 1 hari (batas jendela terpanjang yang dipakai aplikasi jauh di bawah ini). */
-export function purgeRateHits(): number {
-	return db
-		.delete(rateHits)
-		.where(lt(rateHits.at, Date.now() - 24 * 3600_000))
-		.run().changes;
+export async function purgeRateHits(): Promise<number> {
+	const [res] = await db.delete(rateHits).where(lt(rateHits.at, Date.now() - 24 * 3600_000));
+	return res.affectedRows;
 }
 
 /** Hanya untuk tes: kosongkan penghitung. */
-export function resetRateLimits() {
-	db.delete(rateHits).run();
+export async function resetRateLimits() {
+	await db.delete(rateHits);
 }
 
 let warnedClientAddress = false;

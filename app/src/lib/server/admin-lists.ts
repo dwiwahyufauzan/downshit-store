@@ -65,7 +65,7 @@ export async function listAdminProducts(f: AdminProductFilters) {
 		.orderBy(categories.name);
 
 	// Ringkasan stok per ukuran (produk tanpa ukuran → daftar kosong)
-	const sizesOf = getSizesFor(
+	const sizesOf = await getSizesFor(
 		db,
 		rows.map((r) => r.id)
 	);

@@ -15,7 +15,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const user = requireRole(locals, 'konsumen');
 
 	// field dipilih satu per satu: tidak ada kolom internal (id aturan, pemilik, dst.) yang ikut ke peramban
-	const vouchers = listPersonalVouchers(db, user.id).map((v) => ({
+	const vouchers = (await listPersonalVouchers(db, user.id)).map((v) => ({
 		id: v.id,
 		code: v.code,
 		description: v.description,
@@ -31,7 +31,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	return {
 		vouchers,
 		// voucher selamat datang yang belum diklaim (hanya untuk pengguna baru yang belum pernah berbelanja)
-		claimable: claimableWelcomeRules(db, user.id).map((r) => ({
+		claimable: (await claimableWelcomeRules(db, user.id)).map((r) => ({
 			ruleId: r.id,
 			name: r.name,
 			type: r.type,
@@ -40,7 +40,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 			maxDiscount: r.maxDiscount,
 			validDays: r.validDays
 		})),
-		progress: milestoneProgress(db, user.id),
+		progress: await milestoneProgress(db, user.id),
 		justRegistered: url.searchParams.get('baru') === '1'
 	};
 };
@@ -54,13 +54,13 @@ const REASON = {
 export const actions: Actions = {
 	klaim: async ({ request, locals }) => {
 		const user = requireRole(locals, 'konsumen');
-		if (rateLimit(`klaim|${user.id}`, 10, 60_000)) {
+		if (await rateLimit(`klaim|${user.id}`, 10, 60_000)) {
 			return fail(429, { message: 'Terlalu sering. Coba lagi sebentar.' });
 		}
 		const ruleId = idParam((await request.formData()).get('ruleId')?.toString());
 		if (!ruleId) return fail(400, { message: 'Voucher tidak valid.' });
 
-		const r = await transact((tx) => claimWelcomeVoucher(tx, user.id, ruleId));
+		const r = await transact(async (tx) => claimWelcomeVoucher(tx, user.id, ruleId));
 		if (!r.ok) return fail(400, { message: REASON[r.reason] });
 		return {
 			success: true,

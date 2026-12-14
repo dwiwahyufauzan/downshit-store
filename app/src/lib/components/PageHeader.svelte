@@ -19,7 +19,7 @@
 
 <div class="flex flex-wrap items-baseline justify-between gap-3 border-b border-line pb-4">
 	<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-		<h1 class="display text-2xl tracking-tight text-ink sm:text-3xl">{title}</h1>
+		<h1 class="section-title text-ink">{title}</h1>
 		{@render after?.()}
 	</div>
 	{#if meta || actions}

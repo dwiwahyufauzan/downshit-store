@@ -1,14 +1,10 @@
-import 'dotenv/config';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import Database from 'better-sqlite3';
 import { hash } from '@node-rs/argon2';
 import * as s from '../src/lib/server/db/schema';
 import { DEFAULT_VOUCHER_RULES } from '../src/lib/server/voucher-rule-defaults';
 import { eq } from 'drizzle-orm';
+import { openDb } from './_db';
 
-const dbPath = process.env.DATABASE_URL || 'downshit.db';
-const sqlite = new Database(dbPath);
-const db = drizzle(sqlite, { schema: s });
+const { db, close } = openDb();
 
 const argon = (p: string) => hash(p, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
 // NODE_ENV tidak diisi `tsx`/dotenv, jadi ORIGIN https pada domain asli juga dianggap produksi
@@ -21,7 +17,7 @@ const isProd =
 const defaultPassword = process.env.SEED_DEFAULT_PASSWORD || (isProd ? '' : 'Ganti-Password-123!');
 
 async function seed() {
-	console.log('🌱 Memulai proses seeding database SQLite...');
+	console.log('🌱 Memulai proses seeding database MySQL...');
 
 	// Password contoh bersifat publik (ada di .env.example): jangan dipakai di produksi tanpa sengaja
 	if (isProd) {
@@ -58,7 +54,7 @@ async function seed() {
 
 	for (const [key, value] of Object.entries(defaultSettings)) {
 		// Hanya mengisi yang belum ada: seed ulang tidak boleh menimpa rekening/ongkir/WhatsApp yang sudah diatur admin
-		await db.insert(s.settings).values({ key, value }).onConflictDoNothing();
+		await db.insert(s.settings).ignore().values({ key, value });
 	}
 	console.log('  ✓ Pengaturan toko berhasil disimpan');
 
@@ -231,7 +227,7 @@ async function seed() {
 					price: 149000, // Harga normal 99k + 69k = 168k
 					stock: 15
 				})
-				.returning({ id: s.bundles.id });
+				.$returningId();
 
 			if (b) {
 				await db.insert(s.bundleItems).values([
@@ -262,7 +258,9 @@ async function seed() {
 	if (!isProd) console.log(`- Konsumen: konsumen@downshit.local (Password: ${shownPw})`);
 }
 
-seed().catch((err) => {
-	console.error('❌ Gagal seeding:', err);
-	process.exit(1);
-});
+seed()
+	.catch((err) => {
+		console.error('❌ Gagal seeding:', err);
+		process.exitCode = 1;
+	})
+	.finally(close);

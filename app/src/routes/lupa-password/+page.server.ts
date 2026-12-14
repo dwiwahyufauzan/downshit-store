@@ -22,8 +22,8 @@ export const actions: Actions = {
 
 		// per jaringan DAN per email: mencegah banjir email ke satu korban maupun pemindaian massal
 		if (
-			rateLimit(`forgot-ip|${clientIp(getClientAddress)}`, 10, 15 * 60_000) ||
-			rateLimit(`forgot-mail|${email}`, 3, 15 * 60_000)
+			(await rateLimit(`forgot-ip|${clientIp(getClientAddress)}`, 10, 15 * 60_000)) ||
+			(await rateLimit(`forgot-mail|${email}`, 3, 15 * 60_000))
 		) {
 			return fail(429, { error: 'Terlalu banyak permintaan. Coba lagi dalam 15 menit.', email });
 		}

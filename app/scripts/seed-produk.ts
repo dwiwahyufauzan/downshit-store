@@ -5,12 +5,10 @@
  *
  * Pakai:  npm run db:seed-produk
  */
-import 'dotenv/config';
-import Database from 'better-sqlite3';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import * as s from '../src/lib/server/db/schema';
 import { slugify } from '../src/lib/utils/slug';
+import { openDb } from './_db';
 
 if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'true') {
 	throw new Error(
@@ -18,7 +16,7 @@ if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'tr
 	);
 }
 
-const db = drizzle(new Database(process.env.DATABASE_URL || 'downshit.db'), { schema: s });
+const { db, close } = openDb();
 
 type Item = { kategori: string; name: string; price: number; stock: number; description: string };
 
@@ -218,33 +216,37 @@ for (let i = 0; i < Math.max(...rest.map((r) => r.length)); i++) {
 	for (const r of rest) if (r[i]) ordered.push(r[i]);
 }
 
-const cats = await db.select().from(s.categories);
-const catId = Object.fromEntries(cats.map((c) => [c.slug, c.id]));
+try {
+	const cats = await db.select().from(s.categories);
+	const catId = Object.fromEntries(cats.map((c) => [c.slug, c.id]));
 
-let added = 0;
-let skipped = 0;
-for (const it of ordered) {
-	if (!catId[it.kategori])
-		throw new Error(`Kategori "${it.kategori}" belum ada. Jalankan db:seed dulu.`);
-	const slug = slugify(it.name);
-	const [exists] = await db
-		.select({ id: s.products.id })
-		.from(s.products)
-		.where(eq(s.products.slug, slug))
-		.limit(1);
-	if (exists) {
-		skipped++;
-		continue;
+	let added = 0;
+	let skipped = 0;
+	for (const it of ordered) {
+		if (!catId[it.kategori])
+			throw new Error(`Kategori "${it.kategori}" belum ada. Jalankan db:seed dulu.`);
+		const slug = slugify(it.name);
+		const [exists] = await db
+			.select({ id: s.products.id })
+			.from(s.products)
+			.where(eq(s.products.slug, slug))
+			.limit(1);
+		if (exists) {
+			skipped++;
+			continue;
+		}
+		await db.insert(s.products).values({
+			categoryId: catId[it.kategori],
+			name: it.name,
+			slug,
+			description: it.description,
+			price: it.price,
+			stock: it.stock
+		});
+		added++;
 	}
-	await db.insert(s.products).values({
-		categoryId: catId[it.kategori],
-		name: it.name,
-		slug,
-		description: it.description,
-		price: it.price,
-		stock: it.stock
-	});
-	added++;
-}
 
-console.log(`Produk ditambahkan: ${added}, dilewati (slug sudah ada): ${skipped}`);
+	console.log(`Produk ditambahkan: ${added}, dilewati (slug sudah ada): ${skipped}`);
+} finally {
+	await close();
+}

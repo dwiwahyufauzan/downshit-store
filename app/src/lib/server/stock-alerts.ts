@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, count, eq, isNull } from 'drizzle-orm';
 import { db } from './db';
 import { products, stockSubscriptions, users } from './db/schema';
 import { getSizes } from './sizes';
@@ -13,14 +13,14 @@ export const MAX_PENDING_ALERTS = 50;
 type Result = { ok: true } | { ok: false; message: string };
 
 /** Stok yang bisa dibeli untuk satu varian (ukuran '' = produk tanpa ukuran). */
-function variantStock(productId: number, size: string): number {
-	const p = db
+async function variantStock(productId: number, size: string): Promise<number> {
+	const [p] = await db
 		.select({ stock: products.stock, active: products.isActive, deletedAt: products.deletedAt })
 		.from(products)
 		.where(eq(products.id, productId))
-		.get();
+		.limit(1);
 	if (!p || !p.active || p.deletedAt) return 0;
-	const sizes = getSizes(db, productId);
+	const sizes = await getSizes(db, productId);
 	if (sizes.length === 0) return size === '' ? p.stock : 0;
 	if (size === '') return p.stock; // "salah satu ukuran" = total stok
 	return sizes.find((s) => s.label === size)?.stock ?? 0;
@@ -30,16 +30,20 @@ function variantStock(productId: number, size: string): number {
  * Minta dikabari saat varian ini tersedia lagi. Hanya varian yang SEKARANG habis yang bisa didaftarkan
  * (produk nonaktif/terhapus ditolak). Mendaftar ulang setelah pernah dikabari mengaktifkannya kembali.
  */
-export function subscribeStockAlert(userId: number, productId: number, rawSize: string): Result {
-	const prod = db
+export async function subscribeStockAlert(
+	userId: number,
+	productId: number,
+	rawSize: string
+): Promise<Result> {
+	const [prod] = await db
 		.select({ id: products.id, active: products.isActive, deletedAt: products.deletedAt })
 		.from(products)
 		.where(eq(products.id, productId))
-		.get();
+		.limit(1);
 	if (!prod || !prod.active || prod.deletedAt)
 		return { ok: false, message: 'Produk tidak ditemukan.' };
 
-	const sizes = getSizes(db, productId);
+	const sizes = await getSizes(db, productId);
 	let size = '';
 	if (sizes.length > 0) {
 		size = normalizeSize(rawSize);
@@ -47,17 +51,17 @@ export function subscribeStockAlert(userId: number, productId: number, rawSize: 
 			return { ok: false, message: 'Pilih ukuran yang stoknya habis.' };
 		}
 	}
-	if (variantStock(productId, size) > 0) {
+	if ((await variantStock(productId, size)) > 0) {
 		return { ok: false, message: 'Stok masih tersedia, silakan langsung beli.' };
 	}
 
-	const pending = db
-		.select({ id: stockSubscriptions.id })
+	const [pendingRow] = await db
+		.select({ n: count() })
 		.from(stockSubscriptions)
-		.where(and(eq(stockSubscriptions.userId, userId), isNull(stockSubscriptions.notifiedAt)))
-		.all().length;
-	const existing = db
-		.select()
+		.where(and(eq(stockSubscriptions.userId, userId), isNull(stockSubscriptions.notifiedAt)));
+	const pending = pendingRow?.n ?? 0;
+	const [existing] = await db
+		.select({ id: stockSubscriptions.id })
 		.from(stockSubscriptions)
 		.where(
 			and(
@@ -66,36 +70,34 @@ export function subscribeStockAlert(userId: number, productId: number, rawSize: 
 				eq(stockSubscriptions.size, size)
 			)
 		)
-		.get();
+		.limit(1);
 	if (!existing && pending >= MAX_PENDING_ALERTS) {
 		return { ok: false, message: `Maksimal ${MAX_PENDING_ALERTS} pengingat stok.` };
 	}
 
-	db.insert(stockSubscriptions)
+	// Upsert atomik lewat indeks unik (user, produk, ukuran): pendaftaran ganda serentak tidak menghasilkan duplikat
+	await db
+		.insert(stockSubscriptions)
 		.values({ userId, productId, size })
-		.onConflictDoUpdate({
-			target: [stockSubscriptions.userId, stockSubscriptions.productId, stockSubscriptions.size],
-			set: { notifiedAt: null }
-		})
-		.run();
+		.onDuplicateKeyUpdate({ set: { notifiedAt: null } });
 	return { ok: true };
 }
 
-export function unsubscribeStockAlert(userId: number, productId: number, size: string) {
-	db.delete(stockSubscriptions)
+export async function unsubscribeStockAlert(userId: number, productId: number, size: string) {
+	await db
+		.delete(stockSubscriptions)
 		.where(
 			and(
 				eq(stockSubscriptions.userId, userId),
 				eq(stockSubscriptions.productId, productId),
 				eq(stockSubscriptions.size, normalizeSize(size))
 			)
-		)
-		.run();
+		);
 }
 
 /** Varian produk ini yang sedang ditunggu pengguna (size '' = produk tanpa ukuran). */
-export function pendingAlertSizes(userId: number, productId: number): string[] {
-	return db
+export async function pendingAlertSizes(userId: number, productId: number): Promise<string[]> {
+	const rows = await db
 		.select({ size: stockSubscriptions.size })
 		.from(stockSubscriptions)
 		.where(
@@ -104,9 +106,8 @@ export function pendingAlertSizes(userId: number, productId: number): string[] {
 				eq(stockSubscriptions.productId, productId),
 				isNull(stockSubscriptions.notifiedAt)
 			)
-		)
-		.all()
-		.map((r) => r.size);
+		);
+	return rows.map((r) => r.size);
 }
 
 /**
@@ -117,7 +118,7 @@ export function pendingAlertSizes(userId: number, productId: number): string[] {
 export async function notifyRestocked(): Promise<number> {
 	if (!mailEnabled()) return 0;
 
-	const pending = db
+	const candidates = await db
 		.select({
 			id: stockSubscriptions.id,
 			userId: stockSubscriptions.userId,
@@ -132,8 +133,12 @@ export async function notifyRestocked(): Promise<number> {
 		.innerJoin(users, eq(users.id, stockSubscriptions.userId))
 		.innerJoin(products, eq(products.id, stockSubscriptions.productId))
 		.where(and(isNull(stockSubscriptions.notifiedAt), eq(users.isActive, true)))
-		.all()
-		.filter((s) => variantStock(s.productId, s.size) > 0);
+		// urutan pendaftaran: tanpa ORDER BY, MySQL bebas memilih urutan (daftar ukuran di email jadi acak)
+		.orderBy(asc(stockSubscriptions.id));
+	const pending: typeof candidates = [];
+	for (const s of candidates) {
+		if ((await variantStock(s.productId, s.size)) > 0) pending.push(s);
+	}
 	if (pending.length === 0) return 0;
 
 	// satu email per pengguna per produk (beberapa ukuran digabung)
@@ -164,10 +169,10 @@ export async function notifyRestocked(): Promise<number> {
 		if (!ok) continue; // coba lagi pada putaran berikutnya
 		const now = new Date().toISOString();
 		for (const x of list) {
-			db.update(stockSubscriptions)
+			await db
+				.update(stockSubscriptions)
 				.set({ notifiedAt: now })
-				.where(eq(stockSubscriptions.id, x.id))
-				.run();
+				.where(eq(stockSubscriptions.id, x.id));
 		}
 		sent++;
 	}

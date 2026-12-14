@@ -100,22 +100,16 @@ export async function setSetting(key: string, value: string) {
 	await db
 		.insert(settings)
 		.values({ key, value })
-		.onConflictDoUpdate({
-			target: settings.key,
-			set: { value, updatedAt: new Date().toISOString() }
-		});
+		.onDuplicateKeyUpdate({ set: { value, updatedAt: new Date().toISOString() } });
 }
 
 /** Simpan SEMUA pengaturan sekaligus dalam satu transaksi (semua atau tidak sama sekali). */
-export function setSettings(tx: Tx, v: StoreSettings): void {
+export async function setSettings(tx: Tx, v: StoreSettings): Promise<void> {
 	for (const [field, key] of Object.entries(SETTING_KEYS)) {
 		const value = String(v[field as keyof StoreSettings]);
-		tx.insert(settings)
+		await tx
+			.insert(settings)
 			.values({ key, value })
-			.onConflictDoUpdate({
-				target: settings.key,
-				set: { value, updatedAt: new Date().toISOString() }
-			})
-			.run();
+			.onDuplicateKeyUpdate({ set: { value, updatedAt: new Date().toISOString() } });
 	}
 }

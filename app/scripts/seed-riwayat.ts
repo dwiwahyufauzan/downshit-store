@@ -10,12 +10,11 @@
  * Aman dijalankan berulang: bila sudah ada pengguna `*@example.com`, tidak ada yang diubah.
  * Hanya untuk data contoh/pengembangan. Pakai:  npm run db:seed-riwayat   (jalankan db:migrate-sync dulu)
  */
-import 'dotenv/config';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
 import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
+import { insertMany, openDb } from './_db';
 
 if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'true') {
 	throw new Error(
@@ -23,11 +22,11 @@ if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'tr
 	);
 }
 
-const sqlite = new Database(process.env.DATABASE_URL || 'downshit.db');
-sqlite.pragma('foreign_keys = ON');
+const { q: dbq, tx, close } = openDb();
 
-if (sqlite.prepare(`SELECT 1 FROM users WHERE email LIKE '%@example.com' LIMIT 1`).get()) {
+if (await dbq.get(`SELECT 1 FROM users WHERE email LIKE '%@example.com' LIMIT 1`)) {
 	console.log('Riwayat sudah pernah diisi (ada pengguna *@example.com). Tidak ada yang diubah.');
+	await close();
 	process.exit(0);
 }
 
@@ -123,15 +122,15 @@ const GENERAL_END = NOW - 5 * DAY; // pesanan "umum" berakhir di sini; sisanya p
 /* ====================================================================== */
 /* Data referensi dari DB                                                 */
 /* ====================================================================== */
-const admin = sqlite
-	.prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`)
-	.get() as { id: number } | undefined;
+const admin = await dbq.get<{ id: number }>(
+	`SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`
+);
 if (!admin) throw new Error('Tidak ada akun admin. Jalankan db:seed dulu.');
 const ADMIN_ID = admin.id;
 
-const shipRow = sqlite
-	.prepare(`SELECT value FROM settings WHERE key = 'shipping_flat_cost'`)
-	.get() as { value: string } | undefined;
+const shipRow = await dbq.get<{ value: string }>(
+	"SELECT value FROM settings WHERE `key` = 'shipping_flat_cost'"
+);
 const SHIPPING = Number.isFinite(Number(shipRow?.value)) && shipRow ? Number(shipRow.value) : 15000;
 
 type Prod = {
@@ -147,15 +146,20 @@ type Prod = {
 	pop: number;
 	quality: number;
 };
-const prodRows = sqlite
-	.prepare(
-		`SELECT p.id, p.name, p.slug, c.slug AS cat, p.price, p.stock FROM products p
-		 JOIN categories c ON c.id = p.category_id WHERE p.deleted_at IS NULL AND p.is_active = 1 ORDER BY p.id`
-	)
-	.all() as { id: number; name: string; slug: string; cat: string; price: number; stock: number }[];
-const sizeRows = sqlite
-	.prepare(`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, id`)
-	.all() as { product_id: number; label: string; stock: number }[];
+const prodRows = await dbq.all<{
+	id: number;
+	name: string;
+	slug: string;
+	cat: string;
+	price: number;
+	stock: number;
+}>(
+	`SELECT p.id, p.name, p.slug, c.slug AS cat, p.price, p.stock FROM products p
+	 JOIN categories c ON c.id = p.category_id WHERE p.deleted_at IS NULL AND p.is_active = 1 ORDER BY p.id`
+);
+const sizeRows = await dbq.all<{ product_id: number; label: string; stock: number }>(
+	`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, id`
+);
 const prods: Prod[] = prodRows.map((p) => ({
 	...p,
 	sizes: sizeRows
@@ -303,21 +307,19 @@ const NEW_BUNDLES: { name: string; desc: string; comps: string[] }[] = [
 ];
 const bundles: Bundle[] = [];
 {
-	const existing = sqlite
-		.prepare(
-			`SELECT id, name, slug, description, price, stock FROM bundles WHERE deleted_at IS NULL ORDER BY id`
-		)
-		.all() as {
+	const existing = await dbq.all<{
 		id: number;
 		name: string;
 		slug: string;
 		description: string | null;
 		price: number;
 		stock: number;
-	}[];
-	const itemRows = sqlite
-		.prepare(`SELECT bundle_id, product_id, quantity FROM bundle_items`)
-		.all() as { bundle_id: number; product_id: number; quantity: number }[];
+	}>(
+		`SELECT id, name, slug, description, price, stock FROM bundles WHERE deleted_at IS NULL ORDER BY id`
+	);
+	const itemRows = await dbq.all<{ bundle_id: number; product_id: number; quantity: number }>(
+		`SELECT bundle_id, product_id, quantity FROM bundle_items`
+	);
 	for (const b of existing) {
 		const comps = itemRows
 			.filter((i) => i.bundle_id === b.id)
@@ -334,7 +336,7 @@ const bundles: Bundle[] = [];
 		});
 	}
 	const slugs = new Set(
-		(sqlite.prepare(`SELECT slug FROM bundles`).all() as { slug: string }[]).map((s) => s.slug)
+		(await dbq.all<{ slug: string }>(`SELECT slug FROM bundles`)).map((s) => s.slug)
 	);
 	NEW_BUNDLES.forEach((nb, i) => {
 		const comps = nb.comps.map((n) => {
@@ -1192,11 +1194,7 @@ function orderEvents(o: GenOrder): Ev[] {
 // Kejadian nyata yang sudah ada di DB (tetap pada waktunya)
 const realEvents: Ev[] = [];
 {
-	const rows = sqlite
-		.prepare(
-			`SELECT id, product_id, bundle_id, size, quantity_change, created_at, type FROM stock_movements ORDER BY id`
-		)
-		.all() as {
+	const rows = await dbq.all<{
 		id: number;
 		product_id: number | null;
 		bundle_id: number | null;
@@ -1204,7 +1202,9 @@ const realEvents: Ev[] = [];
 		quantity_change: number;
 		created_at: string;
 		type: Ev['type'];
-	}[];
+	}>(
+		`SELECT id, product_id, bundle_id, size, quantity_change, created_at, type FROM stock_movements ORDER BY id`
+	);
 	for (const m of rows) {
 		let chain: string;
 		let nullSizeOnSized = false;
@@ -1716,19 +1716,29 @@ const passwordHash = await hash('Ganti-Password-123!', {
 });
 
 // Snapshot stok sebelum seed (untuk verifikasi invarian)
-const snapProducts = sqlite.prepare(`SELECT id, stock FROM products ORDER BY id`).all();
-const snapSizes = sqlite
-	.prepare(`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, label`)
-	.all();
-const snapBundles = sqlite.prepare(`SELECT id, stock FROM bundles ORDER BY id`).all();
+const snapProducts = await dbq.all(`SELECT id, stock FROM products ORDER BY id`);
+const snapSizes = await dbq.all(
+	`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, label`
+);
+const snapBundles = await dbq.all(`SELECT id, stock FROM bundles ORDER BY id`);
 
 type Row = Record<string, unknown>;
-const run = sqlite.transaction(() => {
-	const q = (sql: string) => sqlite.prepare(sql);
-	const insUser = q(
-		`INSERT INTO users (name, email, phone, address, password_hash, role, is_active, created_at, updated_at, must_change_password)
-		 VALUES (@name, @email, @phone, @address, @hash, 'konsumen', @active, @at, @at, 0)`
-	);
+// Semua penulisan dalam SATU transaksi (gagal verifikasi = rollback); baris massal memakai insert batch
+await tx(async (q) => {
+	const insUser = (v: {
+		name: string;
+		email: string;
+		phone: string;
+		address: string;
+		hash: string;
+		active: number;
+		at: string;
+	}) =>
+		q.run(
+			`INSERT INTO users (name, email, phone, address, password_hash, role, is_active, created_at, updated_at, must_change_password)
+			 VALUES (?, ?, ?, ?, ?, 'konsumen', ?, ?, ?, 0)`,
+			[v.name, v.email, v.phone, v.address, v.hash, v.active, v.at, v.at]
+		);
 	const logs: {
 		t: number;
 		userId: number | null;
@@ -1748,8 +1758,8 @@ const run = sqlite.transaction(() => {
 
 	/* Pelanggan */
 	for (const c of customers) {
-		c.id = Number(
-			insUser.run({
+		c.id = (
+			await insUser({
 				name: c.name,
 				email: c.email,
 				phone: c.phone,
@@ -1757,8 +1767,8 @@ const run = sqlite.transaction(() => {
 				hash: passwordHash,
 				active: 1,
 				at: iso(c.regAt)
-			}).lastInsertRowid
-		);
+			})
+		).insertId;
 		log(c.regAt, c.id, 'auth.register', 'user', c.id, `Pendaftaran konsumen baru: ${c.name}`);
 	}
 	{
@@ -1770,42 +1780,40 @@ const run = sqlite.transaction(() => {
 			.filter((c) => lastOrder(c) < NOW - 14 * DAY)
 			.sort((a, b) => a.count - b.count || a.regAt - b.regAt)[0];
 		if (quiet) {
-			sqlite
-				.prepare(`UPDATE users SET is_active = 0, updated_at = ? WHERE id = ?`)
-				.run(iso(Math.min(NOW - 1 * H, lastOrder(quiet) + 3 * DAY)), quiet.id);
+			await q.run(`UPDATE users SET is_active = 0, updated_at = ? WHERE id = ?`, [
+				iso(Math.min(NOW - 1 * H, lastOrder(quiet) + 3 * DAY)),
+				quiet.id
+			]);
 			quiet.active = false;
 		}
 	}
 
 	/* Rilis produk: created_at = beberapa jam sebelum restock pertama produk itu */
-	const updProd = q(`UPDATE products SET created_at = @at, updated_at = @at WHERE id = @id`);
-	for (const p of prods) updProd.run({ id: p.id, at: iso(RESTOCK[p.launchIdx] - 3 * H) });
+	for (const p of prods) {
+		const at = iso(RESTOCK[p.launchIdx] - 3 * H);
+		await q.run(`UPDATE products SET created_at = ?, updated_at = ? WHERE id = ?`, [at, at, p.id]);
+	}
 
 	/* Paket */
-	const insBundle = q(
-		`INSERT INTO bundles (name, slug, description, price, stock, is_active, created_at, updated_at)
-		 VALUES (@name, @slug, @description, @price, @stock, 1, @at, @at)`
-	);
-	const insBI = q(`INSERT INTO bundle_items (bundle_id, product_id, quantity) VALUES (?, ?, ?)`);
-	const updBundle = q(`UPDATE bundles SET created_at = @at, updated_at = @at WHERE id = @id`);
 	for (const b of bundles) {
 		if (b.isNew) {
-			b.id = Number(
-				insBundle.run({
-					name: b.name,
-					slug: b.slug,
-					description: b.description,
-					price: b.price,
-					stock: b.finalQuota,
-					at: iso(b.launchAt - 1 * H)
-				}).lastInsertRowid
-			);
-			for (const c of b.comps) insBI.run(b.id, c.productId, c.qty);
-			sqlite
-				.prepare(
-					`UPDATE products SET is_bundleable = 1 WHERE id IN (${b.comps.map((c) => c.productId).join(',')})`
+			const at = iso(b.launchAt - 1 * H);
+			b.id = (
+				await q.run(
+					`INSERT INTO bundles (name, slug, description, price, stock, is_active, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+					[b.name, b.slug, b.description, b.price, b.finalQuota, at, at]
 				)
-				.run();
+			).insertId;
+			await insertMany(
+				q,
+				'bundle_items',
+				['bundle_id', 'product_id', 'quantity'],
+				b.comps.map((c) => [b.id, c.productId, c.qty])
+			);
+			await q.run(
+				`UPDATE products SET is_bundleable = 1 WHERE id IN (${b.comps.map((c) => c.productId).join(',')})`
+			);
 			log(
 				b.launchAt - 1 * H,
 				ADMIN_ID,
@@ -1815,7 +1823,8 @@ const run = sqlite.transaction(() => {
 				`Paket bundling dibuat: ${b.name} (${b.comps.length} item)`
 			);
 		} else {
-			updBundle.run({ id: b.id, at: iso(b.launchAt - 1 * H) });
+			const at = iso(b.launchAt - 1 * H);
+			await q.run(`UPDATE bundles SET created_at = ?, updated_at = ? WHERE id = ?`, [at, at, b.id]);
 		}
 	}
 	// peta id paket untuk kejadian (kunci sementara new:slug → id)
@@ -1826,20 +1835,18 @@ const run = sqlite.transaction(() => {
 	};
 
 	/* Pembelian */
-	const insPur = q(
-		`INSERT INTO purchases (code, supplier_name, purchase_date, total_cost, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-	);
-	const insPI = q(
-		`INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost, size) VALUES (?, ?, ?, ?, ?)`
-	);
 	const purchaseIds: number[] = [];
+	const purchaseItemRows: unknown[][] = [];
 	for (const d of purchaseDocs) {
-		const id = Number(
-			insPur.run(d.code, d.supplier, ymdWib(d.at), d.total, d.note, ADMIN_ID, iso(d.at))
-				.lastInsertRowid
-		);
+		const id = (
+			await q.run(
+				`INSERT INTO purchases (code, supplier_name, purchase_date, total_cost, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				[d.code, d.supplier, ymdWib(d.at), d.total, d.note, ADMIN_ID, iso(d.at)]
+			)
+		).insertId;
 		purchaseIds.push(id);
-		for (const it of d.items) insPI.run(id, it.productId, it.quantity, it.unitCost, it.size);
+		for (const it of d.items)
+			purchaseItemRows.push([id, it.productId, it.quantity, it.unitCost, it.size]);
 		log(
 			d.at,
 			ADMIN_ID,
@@ -1850,82 +1857,102 @@ const run = sqlite.transaction(() => {
 		);
 	}
 
-	/* Pesanan */
-	const insOrder = q(
-		`INSERT INTO orders (code, user_id, status, subtotal, shipping_cost, total, recipient_name, recipient_phone, shipping_address,
-		   notes, cancel_reason, cancelled_at, created_at, updated_at, expires_at)
-		 VALUES (@code, @user, @status, @subtotal, @ship, @total, @rname, @rphone, @raddr, @notes, @creason, @cat, @created, @updated, @expires)`
+	await insertMany(
+		q,
+		'purchase_items',
+		['purchase_id', 'product_id', 'quantity', 'unit_cost', 'size'],
+		purchaseItemRows
 	);
-	const insItem = q(
-		`INSERT INTO order_items (order_id, item_type, product_id, bundle_id, item_name, unit_price, quantity, subtotal, size)
-		 VALUES (@order, @type, @product, @bundle, @name, @unit, @qty, @sub, @size)`
+
+	/* Pesanan (insert batch; id dibaca ulang lewat kode pesanan yang unik) */
+	await insertMany(
+		q,
+		'orders',
+		[
+			'code',
+			'user_id',
+			'status',
+			'subtotal',
+			'shipping_cost',
+			'total',
+			'recipient_name',
+			'recipient_phone',
+			'shipping_address',
+			'notes',
+			'cancel_reason',
+			'cancelled_at',
+			'created_at',
+			'updated_at',
+			'expires_at'
+		],
+		orders.map((o) => {
+			const L = o.life;
+			return [
+				o.code,
+				o.cust.id,
+				L.status,
+				o.subtotal,
+				SHIPPING,
+				o.subtotal + SHIPPING,
+				o.cust.name,
+				o.cust.phone,
+				o.cust.address,
+				o.notes,
+				L.cancelled ? L.cancelled.reason.slice(0, 255) : null,
+				L.cancelled ? iso(L.cancelled.at) : null,
+				iso(o.createdAt),
+				iso(L.updatedAt),
+				iso(L.expiresAt)
+			];
+		})
 	);
-	const insComp = q(
-		`INSERT INTO order_item_components (order_item_id, product_id, quantity, size) VALUES (?, ?, ?, ?)`
-	);
-	const insPay = q(
-		`INSERT INTO payments (order_id, method, amount, proof_url, status, note, confirmed_by, confirmed_at, created_at)
-		 VALUES (?, 'transfer_bank', ?, ?, ?, ?, ?, ?, ?)`
-	);
-	const insShip = q(
-		`INSERT INTO shipments (order_id, courier, tracking_number, status, shipped_at, delivered_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
-	);
+	{
+		const idByCode = new Map(
+			(
+				await q.all<{ id: number; code: string }>(
+					`SELECT id, code FROM orders WHERE user_id IN (${customers.map((c) => c.id).join(',')})`
+				)
+			).map((r) => [r.code, r.id])
+		);
+		for (const o of orders) o.id = idByCode.get(o.code)!;
+	}
+	const itemRows: unknown[][] = [];
+	const compRows: unknown[][] = [];
+	const payRows: unknown[][] = [];
+	const shipRows: unknown[][] = [];
 	for (const o of orders) {
 		const L = o.life;
 		const total = o.subtotal + SHIPPING;
-		o.id = Number(
-			insOrder.run({
-				code: o.code,
-				user: o.cust.id,
-				status: L.status,
-				subtotal: o.subtotal,
-				ship: SHIPPING,
-				total,
-				rname: o.cust.name,
-				rphone: o.cust.phone,
-				raddr: o.cust.address,
-				notes: o.notes,
-				creason: L.cancelled ? L.cancelled.reason.slice(0, 255) : null,
-				cat: L.cancelled ? iso(L.cancelled.at) : null,
-				created: iso(o.createdAt),
-				updated: iso(L.updatedAt),
-				expires: iso(L.expiresAt)
-			}).lastInsertRowid
-		);
 		for (const l of o.lines) {
 			if (l.kind === 'product') {
-				insItem.run({
-					order: o.id,
-					type: 'product',
-					product: l.productId,
-					bundle: null,
-					name: l.name,
-					unit: l.unit,
-					qty: l.qty,
-					sub: l.unit * l.qty,
-					size: l.size
-				});
+				itemRows.push([
+					o.id,
+					'product',
+					l.productId,
+					null,
+					l.name,
+					l.unit,
+					l.qty,
+					l.unit * l.qty,
+					l.size
+				]);
 			} else {
 				const b = bundleByName.get(l.name)!;
-				const oi = Number(
-					insItem.run({
-						order: o.id,
-						type: 'bundle',
-						product: null,
-						bundle: b.id,
-						name: l.name,
-						unit: l.unit,
-						qty: l.qty,
-						sub: l.unit * l.qty,
-						size: l.selection
-					}).lastInsertRowid
-				);
-				for (const c of l.comps) insComp.run(oi, c.productId, c.qty * l.qty, c.size);
+				// baris paket diinsert satu per satu: id-nya dibutuhkan untuk komponen
+				const oi = (
+					await q.run(
+						`INSERT INTO order_items (order_id, item_type, product_id, bundle_id, item_name, unit_price, quantity, subtotal, size)
+						 VALUES (?, 'bundle', NULL, ?, ?, ?, ?, ?, ?)`,
+						[o.id, b.id, l.name, l.unit, l.qty, l.unit * l.qty, l.selection]
+					)
+				).insertId;
+				for (const c of l.comps) compRows.push([oi, c.productId, c.qty * l.qty, c.size]);
 			}
 		}
 		for (const p of L.proofs) {
-			insPay.run(
+			payRows.push([
 				o.id,
+				'transfer_bank',
 				total,
 				PROOF_URL,
 				p.status,
@@ -1933,10 +1960,10 @@ const run = sqlite.transaction(() => {
 				p.byAt ? ADMIN_ID : null,
 				p.byAt ? iso(p.byAt) : null,
 				iso(p.at)
-			);
+			]);
 		}
 		if (L.shipped) {
-			insShip.run(
+			shipRows.push([
 				o.id,
 				L.shipped.courier,
 				L.shipped.tracking,
@@ -1944,22 +1971,69 @@ const run = sqlite.transaction(() => {
 				iso(L.shipped.at),
 				L.delivered ? iso(L.delivered.at) : null,
 				iso(L.delivered?.at ?? L.shipped.at)
-			);
+			]);
 		} else {
-			insShip.run(o.id, null, null, 'belum_dikirim', null, null, iso(o.createdAt));
+			shipRows.push([o.id, null, null, 'belum_dikirim', null, null, iso(o.createdAt)]);
 		}
 		for (const e of L.logs) {
 			const uid = e.who === 'cust' ? o.cust.id : e.who === 'admin' ? ADMIN_ID : null;
 			log(e.t, uid, e.action, 'order', o.id, e.desc);
 		}
 	}
+	await insertMany(
+		q,
+		'order_items',
+		[
+			'order_id',
+			'item_type',
+			'product_id',
+			'bundle_id',
+			'item_name',
+			'unit_price',
+			'quantity',
+			'subtotal',
+			'size'
+		],
+		itemRows
+	);
+	await insertMany(
+		q,
+		'order_item_components',
+		['order_item_id', 'product_id', 'quantity', 'size'],
+		compRows
+	);
+	await insertMany(
+		q,
+		'payments',
+		[
+			'order_id',
+			'method',
+			'amount',
+			'proof_url',
+			'status',
+			'note',
+			'confirmed_by',
+			'confirmed_at',
+			'created_at'
+		],
+		payRows
+	);
+	await insertMany(
+		q,
+		'shipments',
+		[
+			'order_id',
+			'courier',
+			'tracking_number',
+			'status',
+			'shipped_at',
+			'delivered_at',
+			'updated_at'
+		],
+		shipRows
+	);
 
 	/* Mutasi stok */
-	const insMove = q(
-		`INSERT INTO stock_movements (product_id, bundle_id, type, quantity_change, stock_after, reference_type, reference_id, note, created_by, created_at, size)
-		 VALUES (@product, @bundle, @type, @delta, @after, @rtype, @rid, @note, @by, @at, @size)`
-	);
-	const updReal = q(`UPDATE stock_movements SET stock_after = ? WHERE id = ?`);
 	const bundleIdOf = (e: Ev): number | null => {
 		if (!e.chain.startsWith('b:')) return null;
 		return Number(chainId(e.chain).slice(2));
@@ -1968,27 +2042,27 @@ const run = sqlite.transaction(() => {
 	for (const [, evs] of finalChains) for (const e of evs) if (e.realId === null) toInsert.push(e);
 	for (const e of supplyEvents) toInsert.push(e);
 	toInsert.sort((a, b) => a.t - b.t || a.seq - b.seq);
+	const moveRows: unknown[][] = [];
 	for (const e of toInsert) {
 		const after = afterOf.get(e)!;
 		const bundle = bundleIdOf(e);
-		insMove.run({
-			product: e.chain.startsWith('b:') ? null : e.productId,
+		moveRows.push([
+			e.chain.startsWith('b:') ? null : e.productId,
 			bundle,
-			type: e.type,
-			delta: e.delta,
+			e.type,
+			e.delta,
 			after,
-			rtype: e.refType,
-			rid:
-				e.orderIdx !== null
-					? orders[e.orderIdx].id
-					: e.purchaseIdx !== null && e.purchaseIdx >= 0
-						? purchaseIds[e.purchaseIdx]
-						: null,
-			note: e.note,
-			by: e.byCust !== null ? customers[e.byCust].id : e.by,
-			at: iso(e.t),
-			size: e.size || null
-		});
+			e.refType,
+			e.orderIdx !== null
+				? orders[e.orderIdx].id
+				: e.purchaseIdx !== null && e.purchaseIdx >= 0
+					? purchaseIds[e.purchaseIdx]
+					: null,
+			e.note,
+			e.byCust !== null ? customers[e.byCust].id : e.by,
+			iso(e.t),
+			e.size || null
+		]);
 		if (e.type === 'penyesuaian' && bundle) {
 			const b = bundles.find((x) => x.id === bundle)!;
 			const before = after - e.delta;
@@ -2002,21 +2076,41 @@ const run = sqlite.transaction(() => {
 			);
 		}
 	}
+	// satu statement berurutan: id mutasi tumbuh menurut waktu (verifikasi & laporan mengandalkan urutan id)
+	await insertMany(
+		q,
+		'stock_movements',
+		[
+			'product_id',
+			'bundle_id',
+			'type',
+			'quantity_change',
+			'stock_after',
+			'reference_type',
+			'reference_id',
+			'note',
+			'created_by',
+			'created_at',
+			'size'
+		],
+		moveRows
+	);
 	for (const [, evs] of finalChains) {
 		for (const e of evs) {
 			if (e.realId === null) continue;
-			updReal.run(e.nullSizeOnSized ? totalAfterOf.get(e)! : afterOf.get(e)!, e.realId);
+			await q.run(`UPDATE stock_movements SET stock_after = ? WHERE id = ?`, [
+				e.nullSizeOnSized ? totalAfterOf.get(e)! : afterOf.get(e)!,
+				e.realId
+			]);
 		}
 	}
 
 	/* Ulasan */
-	const insRev = q(
-		`INSERT INTO reviews (product_id, user_id, order_id, rating, comment, is_visible, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-	);
+	const reviewRows: unknown[][] = [];
 	for (const rv of reviewsOut) {
 		const cust = customers[rv.custIdx];
 		const o = orders[rv.orderIdx];
-		insRev.run(
+		reviewRows.push([
 			rv.productId,
 			cust.id,
 			o.id,
@@ -2025,7 +2119,7 @@ const run = sqlite.transaction(() => {
 			rv.hidden ? 0 : 1,
 			iso(rv.at),
 			iso(rv.at)
-		);
+		]);
 		log(
 			rv.at,
 			cust.id,
@@ -2035,13 +2129,30 @@ const run = sqlite.transaction(() => {
 			`Ulasan ${rv.rating} bintang untuk ${rv.productName} (pesanan ${o.code})`
 		);
 	}
+	await insertMany(
+		q,
+		'reviews',
+		[
+			'product_id',
+			'user_id',
+			'order_id',
+			'rating',
+			'comment',
+			'is_visible',
+			'created_at',
+			'updated_at'
+		],
+		reviewRows
+	);
 
 	/* Log aktivitas (urut waktu) */
-	const insLog = q(
-		`INSERT INTO activity_logs (user_id, action, entity, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?)`
-	);
 	logs.sort((a, b) => a.t - b.t);
-	for (const l of logs) insLog.run(l.userId, l.action, l.entity, l.entityId, l.desc, iso(l.t));
+	await insertMany(
+		q,
+		'activity_logs',
+		['user_id', 'action', 'entity', 'entity_id', 'description', 'created_at'],
+		logs.map((l) => [l.userId, l.action, l.entity, l.entityId, l.desc, iso(l.t)])
+	);
 
 	/* ================================================================== */
 	/* Verifikasi (gagal = rollback)                                      */
@@ -2050,41 +2161,45 @@ const run = sqlite.transaction(() => {
 	const check = (ok: boolean, msg: string) => {
 		if (!ok) fail.push(msg);
 	};
-	const one = (sql: string, ...p: unknown[]) => sqlite.prepare(sql).get(...p) as Row;
-	const all = (sql: string, ...p: unknown[]) => sqlite.prepare(sql).all(...p) as Row[];
+	const one = async (sql: string, ...p: unknown[]) => (await q.get(sql, p)) as Row;
+	const all = async (sql: string, ...p: unknown[]) => (await q.all(sql, p)) as Row[];
 	const nowIso = iso(NOW + 1000);
 
 	// (b) stok akhir identik + invarian total = jumlah ukuran
 	check(
-		JSON.stringify(all(`SELECT id, stock FROM products ORDER BY id`)) ===
+		JSON.stringify(await all(`SELECT id, stock FROM products ORDER BY id`)) ===
 			JSON.stringify(snapProducts),
 		'stok produk berubah'
 	);
 	check(
 		JSON.stringify(
-			all(`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, label`)
+			await all(`SELECT product_id, label, stock FROM product_sizes ORDER BY product_id, label`)
 		) === JSON.stringify(snapSizes),
 		'stok ukuran berubah'
 	);
 	const oldBundleIds = (snapBundles as { id: number }[]).map((b) => b.id);
 	check(
 		JSON.stringify(
-			all(`SELECT id, stock FROM bundles WHERE id IN (${oldBundleIds.join(',') || 0}) ORDER BY id`)
+			await all(
+				`SELECT id, stock FROM bundles WHERE id IN (${oldBundleIds.join(',') || 0}) ORDER BY id`
+			)
 		) === JSON.stringify(snapBundles),
 		'kuota paket lama berubah'
 	);
 	check(
-		all(
-			`SELECT p.id FROM products p JOIN product_sizes s ON s.product_id = p.id GROUP BY p.id HAVING p.stock != SUM(s.stock)`
+		(
+			await all(
+				`SELECT p.id FROM products p JOIN product_sizes s ON s.product_id = p.id GROUP BY p.id, p.stock HAVING p.stock != SUM(s.stock)`
+			)
 		).length === 0,
 		'products.stock != SUM(ukuran)'
 	);
 
 	// (c) replay stok per rantai: tidak negatif, stock_after cocok, akhir = stok sekarang
 	{
-		const mv = all(
+		const mv = (await all(
 			`SELECT id, product_id, bundle_id, size, quantity_change, stock_after, created_at FROM stock_movements ORDER BY created_at, id`
-		) as {
+		)) as {
 			id: number;
 			product_id: number | null;
 			bundle_id: number | null;
@@ -2137,16 +2252,19 @@ const run = sqlite.transaction(() => {
 				(lv.get(`b:${b.id}`) ?? 0) === b.finalQuota,
 				`akhir kuota paket ${b.name} ≠ ${b.finalQuota}`
 			);
-		for (const b of all(`SELECT id, stock FROM bundles`) as { id: number; stock: number }[]) {
+		for (const b of (await all(`SELECT id, stock FROM bundles`)) as {
+			id: number;
+			stock: number;
+		}[]) {
 			const want = bundles.find((x) => x.id === b.id)?.finalQuota;
 			check(want === undefined || want === b.stock, `bundles.stock paket ${b.id}`);
 		}
 	}
 
 	// (d) pesanan
-	for (const o of all(
+	for (const o of (await all(
 		`SELECT id, code, status, subtotal, shipping_cost, total, cancelled_at FROM orders WHERE user_id IN (SELECT id FROM users WHERE email LIKE '%@example.com')`
-	) as {
+	)) as {
 		id: number;
 		code: string;
 		status: string;
@@ -2155,10 +2273,10 @@ const run = sqlite.transaction(() => {
 		total: number;
 		cancelled_at: string | null;
 	}[]) {
-		const items = all(
+		const items = (await all(
 			`SELECT id, item_type, bundle_id, quantity, subtotal, unit_price FROM order_items WHERE order_id = ?`,
 			o.id
-		) as {
+		)) as {
 			id: number;
 			item_type: string;
 			bundle_id: number | null;
@@ -2173,14 +2291,14 @@ const run = sqlite.transaction(() => {
 		);
 		check(o.subtotal + o.shipping_cost === o.total, `${o.code}: total ≠ subtotal + ongkir`);
 		for (const it of items.filter((i) => i.item_type === 'bundle')) {
-			const comps = all(
+			const comps = (await all(
 				`SELECT product_id, quantity FROM order_item_components WHERE order_item_id = ?`,
 				it.id
-			) as { product_id: number; quantity: number }[];
-			const bi = all(
+			)) as { product_id: number; quantity: number }[];
+			const bi = (await all(
 				`SELECT product_id, quantity FROM bundle_items WHERE bundle_id = ?`,
 				it.bundle_id
-			) as { product_id: number; quantity: number }[];
+			)) as { product_id: number; quantity: number }[];
 			check(
 				bi.length === comps.length &&
 					bi.every(
@@ -2191,13 +2309,16 @@ const run = sqlite.transaction(() => {
 				`${o.code}: komponen bundling tidak cocok`
 			);
 		}
-		const pays = all(`SELECT status FROM payments WHERE order_id = ? ORDER BY id`, o.id) as {
+		const pays = (await all(
+			`SELECT status FROM payments WHERE order_id = ? ORDER BY id`,
+			o.id
+		)) as {
 			status: string;
 		}[];
-		const ship = one(
+		const ship = (await one(
 			`SELECT status, shipped_at, delivered_at FROM shipments WHERE order_id = ?`,
 			o.id
-		) as { status: string; shipped_at: string | null; delivered_at: string | null };
+		)) as { status: string; shipped_at: string | null; delivered_at: string | null };
 		const lastPay = pays[pays.length - 1]?.status;
 		switch (o.status) {
 			case 'menunggu_pembayaran':
@@ -2253,88 +2374,85 @@ const run = sqlite.transaction(() => {
 		['activity_logs', 'created_at'],
 		['reviews', 'created_at']
 	] as const) {
-		const r = one(`SELECT COUNT(*) AS n FROM ${t} WHERE ${c} > ?`, nowIso) as { n: number };
+		const r = (await one(`SELECT COUNT(*) AS n FROM ${t} WHERE ${c} > ?`, nowIso)) as { n: number };
 		check(r.n === 0, `${t}.${c} punya ${r.n} waktu di masa depan`);
 	}
 	// pesanan dibuat setelah pendaftaran pelanggan & setelah paket rilis
 	check(
 		(
-			one(
+			(await one(
 				`SELECT COUNT(*) AS n FROM orders o JOIN users u ON u.id = o.user_id WHERE u.email LIKE '%@example.com' AND o.created_at < u.created_at`
-			) as { n: number }
+			)) as { n: number }
 		).n === 0,
 		'ada pesanan sebelum pendaftaran pelanggan'
 	);
 	check(
 		(
-			one(
+			(await one(
 				`SELECT COUNT(*) AS n FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN bundles b ON b.id = oi.bundle_id WHERE o.created_at < b.created_at`
-			) as { n: number }
+			)) as { n: number }
 		).n === 0,
 		'ada pesanan paket sebelum paket dibuat'
 	);
-	check(
-		(sqlite.prepare(`PRAGMA foreign_key_check`).all() as unknown[]).length === 0,
-		'foreign_key_check tidak kosong'
-	);
+	// (integritas FK dijaga MySQL saat insert; tidak ada PRAGMA foreign_key_check)
 
 	if (fail.length)
 		throw new Error(`Verifikasi gagal:\n - ${[...new Set(fail)].slice(0, 25).join('\n - ')}`);
 });
 
-run();
-
 /* ====================================================================== */
 /* Ringkasan (read-only)                                                  */
 /* ====================================================================== */
-const sum = (sql: string, ...p: unknown[]) => sqlite.prepare(sql).all(...p) as Row[];
+const sum = async (sql: string) => (await dbq.all(sql)) as Row[];
+const count = async (sql: string) => Number((await sum(sql))[0].n);
 console.log('\n✓ Riwayat berhasil diisi (semua verifikasi lolos).');
 console.log(
 	`  Jendela: ${ymdWib(START)} → ${ymdWib(NOW)} WIB | restock: ${RESTOCK.map(ymdWib).join(', ')}`
 );
 console.log(
-	`  Pelanggan baru   : ${(sum(`SELECT COUNT(*) n FROM users WHERE email LIKE '%@example.com'`)[0] as { n: number }).n}`
+	`  Pelanggan baru   : ${await count(`SELECT COUNT(*) n FROM users WHERE email LIKE '%@example.com'`)}`
 );
 console.log(
-	`  Paket bundling   : ${(sum(`SELECT COUNT(*) n FROM bundles`)[0] as { n: number }).n} total (${NEW_BUNDLES.length} baru)`
+	`  Paket bundling   : ${await count(`SELECT COUNT(*) n FROM bundles`)} total (${NEW_BUNDLES.length} baru)`
 );
 console.log(
 	`  Pembelian        : ${purchaseDocs.length} dokumen, ${purchaseDocs.reduce((s, d) => s + d.items.length, 0)} baris`
 );
+console.log(`  Mutasi stok      : ${await count(`SELECT COUNT(*) n FROM stock_movements`)} baris`);
 console.log(
-	`  Mutasi stok      : ${(sum(`SELECT COUNT(*) n FROM stock_movements`)[0] as { n: number }).n} baris`
-);
-console.log(
-	`  Ulasan           : ${(sum(`SELECT COUNT(*) n FROM reviews`)[0] as { n: number }).n} (tersembunyi: ${(sum(`SELECT COUNT(*) n FROM reviews WHERE is_visible = 0`)[0] as { n: number }).n})`
+	`  Ulasan           : ${await count(`SELECT COUNT(*) n FROM reviews`)} (tersembunyi: ${await count(`SELECT COUNT(*) n FROM reviews WHERE is_visible = 0`)})`
 );
 console.log('  Pesanan per status:');
-for (const r of sum(`SELECT status, COUNT(*) n FROM orders GROUP BY status ORDER BY n DESC`))
+for (const r of await sum(`SELECT status, COUNT(*) n FROM orders GROUP BY status ORDER BY n DESC`))
 	console.log(`    ${String(r.status).padEnd(22)} ${r.n}`);
 console.log('  Pesanan per bulan (WIB):');
-for (const r of sum(
-	`SELECT strftime('%Y-%m', datetime(created_at, '+7 hours')) AS bln, COUNT(*) n FROM orders GROUP BY bln ORDER BY bln`
+for (const r of await sum(
+	`SELECT date_format(date_add(str_to_date(left(created_at, 19), '%Y-%m-%dT%H:%i:%s'), interval 7 hour), '%Y-%m') AS bln, COUNT(*) n
+	 FROM orders GROUP BY bln ORDER BY bln`
 )) {
 	console.log(`    ${r.bln}  ${r.n}`);
 }
 console.log('  Terlaris (satuan, pesanan terbayar):');
-for (const r of sum(
-	`SELECT p.name, SUM(q) AS sold FROM (
+for (const r of await sum(
+	`SELECT p.name, SUM(x.q) AS sold FROM (
 		SELECT oi.product_id AS pid, oi.quantity AS q FROM order_items oi JOIN orders o ON o.id = oi.order_id
 		 WHERE oi.item_type = 'product' AND o.status IN ('diproses','dikirim','selesai')
 		UNION ALL
 		SELECT c.product_id, c.quantity FROM order_item_components c JOIN order_items oi ON oi.id = c.order_item_id
 		 JOIN orders o ON o.id = oi.order_id WHERE o.status IN ('diproses','dikirim','selesai')
-	 ) x JOIN products p ON p.id = x.pid GROUP BY p.id ORDER BY sold DESC LIMIT 5`
+	 ) x JOIN products p ON p.id = x.pid GROUP BY p.id, p.name ORDER BY sold DESC, p.id LIMIT 5`
 )) {
 	console.log(`    ${String(r.name).padEnd(30)} ${r.sold}`);
 }
 console.log('  Rating (≥ 3 ulasan; atas / bawah):');
-const rated = sum(
+const rated = await sum(
 	`SELECT p.name, ROUND(AVG(r.rating), 2) AS avg, COUNT(*) AS n FROM reviews r JOIN products p ON p.id = r.product_id
-	 WHERE r.is_visible = 1 GROUP BY p.id HAVING n >= 3 ORDER BY avg DESC, n DESC`
+	 WHERE r.is_visible = 1 GROUP BY p.id, p.name HAVING n >= 3 ORDER BY avg DESC, n DESC, p.id`
 );
 for (const r of [...rated.slice(0, 5), ...rated.slice(-3)])
 	console.log(`    ${String(r.name).padEnd(30)} ${r.avg}  (${r.n} ulasan)`);
 console.log(
 	`  Ongkir yang dipakai: Rp ${fmtRp(SHIPPING)} | password semua pelanggan: Ganti-Password-123!`
 );
+
+await close();

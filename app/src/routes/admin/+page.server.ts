@@ -74,10 +74,15 @@ export const load = async ({ locals }) => {
 		.limit(5);
 
 	// Ringkasan per ukuran: ukuran yang habis / menipis pada produk-produk ini (produk tanpa ukuran → kosong)
-	const sizesOf = getSizesFor(
+	const sizesOf = await getSizesFor(
 		db,
 		lowest.map((p) => p.id)
 	);
+	const [welcomeRule] = await db
+		.select({ id: voucherRules.id })
+		.from(voucherRules)
+		.where(and(eq(voucherRules.kind, 'welcome'), eq(voucherRules.isActive, true)))
+		.limit(1);
 	const lowestWithSizes = lowest.map((p) => {
 		const sizes = sizesOf.get(p.id) ?? [];
 		return {
@@ -102,11 +107,7 @@ export const load = async ({ locals }) => {
 		lowest: lowestWithSizes,
 		lowStock,
 		// tanpa aturan selamat datang yang aktif, pengguna baru tidak punya voucher untuk diklaim
-		noWelcomeRule: !db
-			.select({ id: voucherRules.id })
-			.from(voucherRules)
-			.where(and(eq(voucherRules.kind, 'welcome'), eq(voucherRules.isActive, true)))
-			.get(),
+		noWelcomeRule: !welcomeRule,
 		// rekening transfer belum diisi → pelanggan tidak punya tujuan transfer (peringatan di dashboard)
 		bankMissing: cfg.payTransfer && !bankConfigured(cfg)
 	};

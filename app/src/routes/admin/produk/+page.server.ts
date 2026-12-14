@@ -29,8 +29,14 @@ export const actions = {
 		if (!id) return fail(400, { message: 'ID produk tidak valid' });
 
 		// Pemeriksaan pemakaian + penghapusan dalam SATU transaksi (tanpa celah balapan dengan checkout/bundling)
-		const result = await transact((tx) => {
-			const prod = tx.select().from(products).where(eq(products.id, id)).get();
+		const result = await transact(async (tx) => {
+			// Kunci baris produk: pesanan/bundling serentak yang memakai produk ini menunggu sampai penghapusan selesai
+			const [prod] = await tx
+				.select()
+				.from(products)
+				.where(eq(products.id, id))
+				.limit(1)
+				.for('update');
 			if (!prod || prod.deletedAt)
 				return {
 					ok: false as const,
@@ -38,7 +44,7 @@ export const actions = {
 					status: 404
 				};
 
-			const u = productUsageIn(tx, id);
+			const u = await productUsageIn(tx, id);
 			if (u.inActiveBundle) {
 				return {
 					ok: false as const,
@@ -49,12 +55,12 @@ export const actions = {
 
 			if (u.hasHistory) {
 				// Soft delete: riwayat pesanan/pembelian/mutasi tetap utuh (BR-03)
-				tx.update(products)
+				await tx
+					.update(products)
 					.set({ isActive: false, isBundleable: false, deletedAt: new Date().toISOString() })
-					.where(eq(products.id, id))
-					.run();
-				tx.delete(cartItems).where(eq(cartItems.productId, id)).run(); // bersihkan dari semua keranjang
-				logActivity(
+					.where(eq(products.id, id));
+				await tx.delete(cartItems).where(eq(cartItems.productId, id)); // bersihkan dari semua keranjang
+				await logActivity(
 					admin.id,
 					'product.delete',
 					'product',
@@ -72,15 +78,15 @@ export const actions = {
 
 			// Tanpa riwayat nyata: hapus permanen beserta mutasi "stok awal" otomatisnya
 			// Baris galeri ikut terhapus (cascade): catat dulu semua file-nya agar tidak jadi file yatim
-			const gallery = tx
-				.select({ url: productImages.imageUrl })
-				.from(productImages)
-				.where(eq(productImages.productId, id))
-				.all()
-				.map((r) => r.url);
-			tx.delete(stockMovements).where(eq(stockMovements.productId, id)).run();
-			tx.delete(products).where(eq(products.id, id)).run();
-			logActivity(
+			const gallery = (
+				await tx
+					.select({ url: productImages.imageUrl })
+					.from(productImages)
+					.where(eq(productImages.productId, id))
+			).map((r) => r.url);
+			await tx.delete(stockMovements).where(eq(stockMovements.productId, id));
+			await tx.delete(products).where(eq(products.id, id));
+			await logActivity(
 				admin.id,
 				'product.delete',
 				'product',

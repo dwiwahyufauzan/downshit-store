@@ -26,22 +26,24 @@ export async function setCustomerActive(
 	id: number,
 	to?: boolean
 ): Promise<CustomerActionResult> {
-	return transact((tx): CustomerActionResult => {
-		const cust = tx
+	return transact(async (tx): Promise<CustomerActionResult> => {
+		// kunci baris pelanggan: status dibalik dari nilai sekarang, jadi dua klik serentak tidak boleh saling menimpa
+		const [cust] = await tx
 			.select()
 			.from(users)
 			.where(and(eq(users.id, id), eq(users.role, 'konsumen')))
-			.get();
+			.limit(1)
+			.for('update');
 		if (!cust) return { ok: false, status: 404, message: 'Pelanggan tidak ditemukan.' };
 
 		const next = to ?? !cust.isActive;
 		if (next !== cust.isActive) {
-			tx.update(users)
+			await tx
+				.update(users)
 				.set({ isActive: next })
-				.where(and(eq(users.id, id), eq(users.role, 'konsumen')))
-				.run();
-			if (!next) tx.delete(sessions).where(eq(sessions.userId, id)).run();
-			logActivity(
+				.where(and(eq(users.id, id), eq(users.role, 'konsumen')));
+			if (!next) await tx.delete(sessions).where(eq(sessions.userId, id));
+			await logActivity(
 				adminId,
 				next ? 'user.activate' : 'user.deactivate',
 				'user',
@@ -63,22 +65,22 @@ export async function resetCustomerPassword(
 	id: number
 ): Promise<CustomerActionResult> {
 	const temp = randomBytes(9).toString('base64url');
-	const passwordHash = await hashPassword(temp); // async (argon2) → di luar transaksi sinkron
+	const passwordHash = await hashPassword(temp); // argon2 berat → dihitung di luar transaksi
 
-	return transact((tx): CustomerActionResult => {
-		const cust = tx
+	return transact(async (tx): Promise<CustomerActionResult> => {
+		const [cust] = await tx
 			.select()
 			.from(users)
 			.where(and(eq(users.id, id), eq(users.role, 'konsumen')))
-			.get();
+			.limit(1);
 		if (!cust) return { ok: false, status: 404, message: 'Pelanggan tidak ditemukan.' };
 
-		tx.update(users)
+		await tx
+			.update(users)
 			.set({ passwordHash, mustChangePassword: true })
-			.where(and(eq(users.id, id), eq(users.role, 'konsumen')))
-			.run();
-		tx.delete(sessions).where(eq(sessions.userId, id)).run();
-		logActivity(
+			.where(and(eq(users.id, id), eq(users.role, 'konsumen')));
+		await tx.delete(sessions).where(eq(sessions.userId, id));
+		await logActivity(
 			adminId,
 			'user.reset_password',
 			'user',

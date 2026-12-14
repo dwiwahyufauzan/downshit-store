@@ -7,12 +7,15 @@
  * Penerbitan idempoten: indeks unik (rule, pemilik, tahap) di tabel vouchers membuat satu pencapaian tidak
  * pernah menerbitkan dua voucher, bahkan bila dipanggil berulang.
  *
- * Semua fungsi SINKRON dan dipanggil di dalam `transact()` agar atomik dengan peristiwa pemicunya.
+ * Fungsi penerbitan (klaim & milestone) dipanggil di dalam `transact()` agar atomik dengan peristiwa pemicunya.
+ * Konkurensi: penerbitan ganda dicegah INDEKS UNIK (insert langsung, galat 1062 = sudah terbit), bukan cek-lalu-tulis;
+ * hadiah milestone juga mengunci baris pengguna agar hitungan total belanja dua pesanan serentak tidak saling luput.
  */
 import { randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
 import { db, type Tx } from './db';
-import { orders, voucherRules, vouchers } from './db/schema';
+import { dbErrno } from './db/retry';
+import { orders, users, voucherRules, vouchers } from './db/schema';
 import { formatRupiah } from '#lib/utils/format';
 import { logActivity } from './activity';
 import { voucherStatus } from './vouchers';
@@ -36,12 +39,11 @@ export const orderSpend = (o: { subtotal: number; discount: number }) =>
 	Math.max(0, o.subtotal - o.discount);
 
 /** Total belanja (Rp) pada pesanan SELESAI milik pengguna (nilai produk setelah diskon, tanpa ongkir). */
-export function sumCompletedSpend(ex: Exec, userId: number): number {
-	const r = ex
+export async function sumCompletedSpend(ex: Exec, userId: number): Promise<number> {
+	const [r] = await ex
 		.select({ n: sql<number>`COALESCE(SUM(${orders.subtotal} - ${orders.discount}), 0)` })
 		.from(orders)
-		.where(and(eq(orders.userId, userId), eq(orders.status, 'selesai')))
-		.get();
+		.where(and(eq(orders.userId, userId), eq(orders.status, 'selesai')));
 	return Number(r?.n ?? 0);
 }
 
@@ -62,28 +64,38 @@ export function milestonesReached(t: number, total: number): number {
 	return k;
 }
 
-/** Terbitkan satu voucher dari aturan; null bila tahap itu sudah pernah diterbitkan untuk pengguna ini. */
-function issue(tx: Tx, rule: VoucherRuleRow, userId: number, milestone: number): VoucherRow | null {
-	const exists = tx
-		.select({ id: vouchers.id })
-		.from(vouchers)
-		.where(
-			and(
-				eq(vouchers.ruleId, rule.id),
-				eq(vouchers.ownerUserId, userId),
-				eq(vouchers.milestone, milestone)
+/**
+ * Terbitkan satu voucher dari aturan; null bila tahap itu sudah pernah diterbitkan untuk pengguna ini.
+ * Insert langsung dengan indeks unik `uq_voucher_grant` sebagai penjaga: permintaan serentak yang sama-sama lolos
+ * cek awal akan menunggu yang pertama commit lalu mendapat 1062, sehingga voucher tidak pernah terbit dua kali.
+ */
+async function issue(
+	tx: Tx,
+	rule: VoucherRuleRow,
+	userId: number,
+	milestone: number
+): Promise<VoucherRow | null> {
+	const grantExists = async () => {
+		const [row] = await tx
+			.select({ id: vouchers.id })
+			.from(vouchers)
+			.where(
+				and(
+					eq(vouchers.ruleId, rule.id),
+					eq(vouchers.ownerUserId, userId),
+					eq(vouchers.milestone, milestone)
+				)
 			)
-		)
-		.get();
-	if (exists) return null;
+			.limit(1);
+		return row !== undefined;
+	};
+	if (await grantExists()) return null;
 
 	for (let attempt = 0; attempt < 6; attempt++) {
 		const code = `${PREFIX[rule.kind]}-${randomSuffix()}`;
-		if (tx.select({ id: vouchers.id }).from(vouchers).where(eq(vouchers.code, code)).get())
-			continue;
-		const row = tx
-			.insert(vouchers)
-			.values({
+		let id: number;
+		try {
+			const [res] = await tx.insert(vouchers).values({
 				code,
 				description:
 					rule.kind === 'welcome'
@@ -101,10 +113,16 @@ function issue(tx: Tx, rule: VoucherRuleRow, userId: number, milestone: number):
 				ownerUserId: userId,
 				ruleId: rule.id,
 				milestone
-			})
-			.returning()
-			.get();
-		logActivity(
+			});
+			id = res.insertId;
+		} catch (e) {
+			if (dbErrno(e) !== 1062) throw e;
+			// duplikat: tahap ini baru saja diterbitkan transaksi lain (selesai commit), atau hanya kode acak yang bentrok
+			if (await grantExists()) return null;
+			continue;
+		}
+		const [row] = await tx.select().from(vouchers).where(eq(vouchers.id, id));
+		await logActivity(
 			null,
 			'voucher.grant',
 			'voucher',
@@ -122,40 +140,36 @@ const activeRules = (ex: Exec, kind: 'welcome' | 'milestone') =>
 		.select()
 		.from(voucherRules)
 		.where(and(eq(voucherRules.kind, kind), eq(voucherRules.isActive, true)))
-		.orderBy(asc(voucherRules.id))
-		.all();
+		.orderBy(asc(voucherRules.id));
 
 /**
  * "Pengguna baru" = belum punya pesanan yang berjalan/selesai (pesanan yang dibatalkan tidak dihitung), jadi
  * voucher selamat datang menjadi dorongan untuk pembelian pertama.
  */
-export function isNewBuyer(ex: Exec, userId: number): boolean {
-	const r = ex
+export async function isNewBuyer(ex: Exec, userId: number): Promise<boolean> {
+	const [r] = await ex
 		.select({ id: orders.id })
 		.from(orders)
 		.where(and(eq(orders.userId, userId), ne(orders.status, 'dibatalkan')))
-		.limit(1)
-		.get();
+		.limit(1);
 	return !r;
 }
 
 /** Aturan selamat datang yang BISA diklaim pengguna ini sekarang (aktif, belum diklaim, masih pengguna baru). */
-export function claimableWelcomeRules(ex: Exec, userId: number): VoucherRuleRow[] {
-	if (!isNewBuyer(ex, userId)) return [];
-	return activeRules(ex, 'welcome').filter(
-		(r) =>
-			!ex
-				.select({ id: vouchers.id })
-				.from(vouchers)
-				.where(
-					and(
-						eq(vouchers.ruleId, r.id),
-						eq(vouchers.ownerUserId, userId),
-						eq(vouchers.milestone, 0)
-					)
-				)
-				.get()
-	);
+export async function claimableWelcomeRules(ex: Exec, userId: number): Promise<VoucherRuleRow[]> {
+	if (!(await isNewBuyer(ex, userId))) return [];
+	const out: VoucherRuleRow[] = [];
+	for (const r of await activeRules(ex, 'welcome')) {
+		const [claimed] = await ex
+			.select({ id: vouchers.id })
+			.from(vouchers)
+			.where(
+				and(eq(vouchers.ruleId, r.id), eq(vouchers.ownerUserId, userId), eq(vouchers.milestone, 0))
+			)
+			.limit(1);
+		if (!claimed) out.push(r);
+	}
+	return out;
 }
 
 export type ClaimResult =
@@ -163,8 +177,12 @@ export type ClaimResult =
 	| { ok: false; reason: 'tidak_tersedia' | 'sudah_diklaim' | 'bukan_pengguna_baru' };
 
 /** Klaim voucher selamat datang dari satu aturan. Idempoten: klaim kedua → `sudah_diklaim`, tanpa voucher baru. */
-export function claimWelcomeVoucher(tx: Tx, userId: number, ruleId: number): ClaimResult {
-	const rule = tx
+export async function claimWelcomeVoucher(
+	tx: Tx,
+	userId: number,
+	ruleId: number
+): Promise<ClaimResult> {
+	const [rule] = await tx
 		.select()
 		.from(voucherRules)
 		.where(
@@ -174,18 +192,19 @@ export function claimWelcomeVoucher(tx: Tx, userId: number, ruleId: number): Cla
 				eq(voucherRules.isActive, true)
 			)
 		)
-		.get();
+		.limit(1);
 	if (!rule) return { ok: false, reason: 'tidak_tersedia' };
-	const already = tx
+	const [already] = await tx
 		.select({ id: vouchers.id })
 		.from(vouchers)
 		.where(
 			and(eq(vouchers.ruleId, rule.id), eq(vouchers.ownerUserId, userId), eq(vouchers.milestone, 0))
 		)
-		.get();
+		.limit(1);
 	if (already) return { ok: false, reason: 'sudah_diklaim' };
-	if (!isNewBuyer(tx, userId)) return { ok: false, reason: 'bukan_pengguna_baru' };
-	const voucher = issue(tx, rule, userId, 0);
+	if (!(await isNewBuyer(tx, userId))) return { ok: false, reason: 'bukan_pengguna_baru' };
+	// klaim serentak oleh pengguna yang sama: `issue` mengandalkan indeks unik, yang kalah mendapat null → sudah_diklaim
+	const voucher = await issue(tx, rule, userId, 0);
 	return voucher ? { ok: true, voucher } : { ok: false, reason: 'sudah_diklaim' };
 }
 
@@ -193,17 +212,26 @@ export function claimWelcomeVoucher(tx: Tx, userId: number, ruleId: number): Cla
  * Dipanggil tepat setelah sebuah pesanan berstatus `selesai` (status sudah diubah di transaksi yang sama).
  * `spend` = nilai belanja pesanan itu (lihat `orderSpend`); total sebelum pesanan = total sekarang − spend.
  */
-export function grantMilestoneVouchers(tx: Tx, userId: number, spend: number): VoucherRow[] {
-	const total = sumCompletedSpend(tx, userId);
+export async function grantMilestoneVouchers(
+	tx: Tx,
+	userId: number,
+	spend: number
+): Promise<VoucherRow[]> {
+	const rules = await activeRules(tx, 'milestone');
+	if (rules.length === 0) return [];
+	// Kunci baris pengguna: dua pesanan selesai serentak membaca total belanja bergantian (bukan bersamaan), sehingga
+	// pelintasan ambang oleh gabungan keduanya tidak luput dari kedua transaksi (READ COMMITTED tak melihat yang belum commit)
+	await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('update');
+	const total = await sumCompletedSpend(tx, userId);
 	const before = Math.max(0, total - spend);
 	const out: VoucherRow[] = [];
-	for (const rule of activeRules(tx, 'milestone')) {
+	for (const rule of rules) {
 		const t = rule.thresholdAmount;
 		if (!t || t < 1) continue;
 		const from = rule.repeat ? milestonesReached(t, before) + 1 : 1;
 		const to = rule.repeat ? milestonesReached(t, total) : before < t && total >= t ? 1 : 0;
 		for (let k = from; k <= Math.min(to, from + MAX_GRANTS_PER_RULE - 1); k++) {
-			const v = issue(tx, rule, userId, k);
+			const v = await issue(tx, rule, userId, k);
 			if (v) out.push(v);
 		}
 	}
@@ -228,18 +256,18 @@ export function personalState(
 }
 
 /** Voucher pribadi milik pengguna: yang masih bisa dipakai lebih dulu (paling cepat berakhir), lalu riwayat. */
-export function listPersonalVouchers(
+export async function listPersonalVouchers(
 	ex: Exec,
 	userId: number,
 	now = new Date()
-): PersonalVoucher[] {
-	const rows = ex
-		.select()
-		.from(vouchers)
-		.where(eq(vouchers.ownerUserId, userId))
-		.orderBy(desc(vouchers.createdAt), desc(vouchers.id))
-		.all()
-		.map((v) => ({ ...v, state: personalState(v, now) }));
+): Promise<PersonalVoucher[]> {
+	const rows = (
+		await ex
+			.select()
+			.from(vouchers)
+			.where(eq(vouchers.ownerUserId, userId))
+			.orderBy(desc(vouchers.createdAt), desc(vouchers.id))
+	).map((v) => ({ ...v, state: personalState(v, now) }));
 	const rank = (s: PersonalVoucherState) => (s === 'aktif' ? 0 : 1);
 	return rows.sort(
 		(a, b) =>
@@ -272,24 +300,24 @@ export type MilestoneProgress = {
  * Kemajuan menuju hadiah pencapaian. Aturan sekali-pakai yang ambangnya sudah terlewati SEBELUM aturan itu ada
  * (tanpa hadiah) tidak ditampilkan, agar tidak menjanjikan hadiah yang tidak akan datang.
  */
-export function milestoneProgress(
+export async function milestoneProgress(
 	ex: Exec,
 	userId: number
-): { totalSpend: number; rules: MilestoneProgress[] } {
-	const totalSpend = sumCompletedSpend(ex, userId);
+): Promise<{ totalSpend: number; rules: MilestoneProgress[] }> {
+	const totalSpend = await sumCompletedSpend(ex, userId);
 	const rules: MilestoneProgress[] = [];
-	for (const r of activeRules(ex, 'milestone')) {
+	for (const r of await activeRules(ex, 'milestone')) {
 		const t = r.thresholdAmount;
 		if (!t || t < 1) continue;
 		const received =
 			!r.repeat &&
-			Boolean(
-				ex
+			(
+				await ex
 					.select({ id: vouchers.id })
 					.from(vouchers)
 					.where(and(eq(vouchers.ruleId, r.id), eq(vouchers.ownerUserId, userId)))
-					.get()
-			);
+					.limit(1)
+			).length > 0;
 		if (!r.repeat && !received && totalSpend >= t) continue;
 		const reached = r.repeat ? milestonesReached(t, totalSpend) : 0;
 		const nextAt = r.repeat ? milestoneTarget(t, reached + 1) : t;

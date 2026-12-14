@@ -41,7 +41,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		purgedSessions: await run('purgeExpiredSessions', purgeExpiredSessions),
 		purgedLoginAttempts: await run('purgeOld', purgeOld),
 		restockEmails: await run('notifyRestocked', notifyRestocked),
-		purgedRateHits: await run('purgeRateHits', async () => purgeRateHits()),
+		purgedRateHits: await run('purgeRateHits', purgeRateHits),
 		purgedPasswordResets: await run('purgePasswordResets', purgePasswordResets)
 	};
 	// jejak terakhir cron berjalan, dibaca /api/health agar cron yang macet terdeteksi

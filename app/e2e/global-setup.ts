@@ -1,16 +1,22 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import mysql from 'mysql2/promise';
+import { DB_COLLATION, migrateDatabase } from '../src/lib/server/db/migrator';
 import {
 	APP_DIR,
 	BUILD_DIR,
+	DB_NAME,
 	ORIGIN,
 	PID_FILE,
 	SERVER_LOG,
 	UPLOAD_DIR,
 	WORK_DIR,
+	dbUrl,
+	mysqlServerUrl,
 	serverEnv
 } from './env';
+import { dropE2eDatabase, stopServer } from './global-teardown';
 
 function run(label: string, cmd: string, args: string[], env: NodeJS.ProcessEnv) {
 	console.log(`[e2e] ${label}`);
@@ -36,7 +42,30 @@ async function waitForHealth(timeoutMs = 60_000) {
 	}
 }
 
+async function createDatabase() {
+	const conn = await mysql.createConnection({ uri: mysqlServerUrl(), charset: 'utf8mb4' });
+	try {
+		await conn.query(`drop database if exists \`${DB_NAME}\``);
+		await conn.query(
+			`create database \`${DB_NAME}\` character set utf8mb4 collate ${DB_COLLATION}`
+		);
+	} finally {
+		await conn.end();
+	}
+}
+
 export default async function globalSetup() {
+	try {
+		await prepare();
+	} catch (e) {
+		// Playwright tidak memanggil globalTeardown bila setup gagal: bereskan server & database di sini
+		await stopServer();
+		await dropE2eDatabase().catch(() => {});
+		throw e;
+	}
+}
+
+async function prepare() {
 	// data sementara selalu baru; build dipakai ulang bila E2E_SKIP_BUILD=1 (iterasi lokal)
 	rmSync(path.join(WORK_DIR, 'data'), { recursive: true, force: true });
 	mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -47,9 +76,12 @@ export default async function globalSetup() {
 		run('build aplikasi', 'npx', ['vite', 'build'], { ...env, BUILD_OUT: BUILD_DIR });
 	}
 
-	// migrasi + data dasar (akun, kategori, produk contoh) dengan perintah yang sama seperti deploy sungguhan
+	// database MySQL sementara + migrasi (kode yang sama dengan `npm run db:migrate`), lalu data dasar
+	// (akun, kategori, produk contoh) dengan perintah yang sama seperti deploy sungguhan
+	console.log(`[e2e] membuat database ${DB_NAME} + migrasi`);
+	await createDatabase();
+	await migrateDatabase(dbUrl(), path.join(APP_DIR, 'drizzle'));
 	const seedEnv = { ...env, NODE_ENV: 'development' } as NodeJS.ProcessEnv;
-	run('migrasi database', 'npx', ['tsx', 'scripts/migrate.ts'], seedEnv);
 	run('seed dasar', 'npx', ['tsx', 'scripts/seed.ts'], seedEnv);
 	run('seed E2E', 'npx', ['tsx', 'e2e/seed-e2e.ts'], seedEnv);
 

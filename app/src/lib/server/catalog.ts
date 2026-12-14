@@ -14,7 +14,7 @@ import {
 	products
 } from './db/schema';
 import { contains } from './sql';
-import { getProductStats, ratingScoreOf, soldOf } from './recommendations';
+import { ensureProductSales, getProductStats, ratingScoreOf, soldOf } from './recommendations';
 import { getSizes } from './sizes';
 import { getSettings } from './settings';
 import { compareSizes } from '#lib/utils/sizes';
@@ -50,6 +50,7 @@ const orderFor = (sort: string, now: Date) =>
 
 /** Produk aktif sesuai filter + kategori + pilihan ukuran untuk filter, satu halaman. */
 export async function listCatalog(p: CatalogParams) {
+	if (p.sort === 'terlaris') await ensureProductSales();
 	const conditions = [eq(products.isActive, true), isNull(products.deletedAt)];
 	if (p.q) conditions.push(contains(products.name, p.q));
 	if (p.cat) conditions.push(eq(categories.slug, p.cat));
@@ -103,19 +104,22 @@ export async function listCatalog(p: CatalogParams) {
 	]);
 
 	// Pilihan ukuran di filter: hanya ukuran yang stoknya masih ada pada produk aktif, urut S → XXL / angka naik
-	const sizeOptions = db
-		.selectDistinct({ label: productSizes.label })
-		.from(productSizes)
-		.innerJoin(products, eq(products.id, productSizes.productId))
-		.where(and(eq(products.isActive, true), isNull(products.deletedAt), gt(productSizes.stock, 0)))
-		.all()
+	const sizeOptions = (
+		await db
+			.selectDistinct({ label: productSizes.label })
+			.from(productSizes)
+			.innerJoin(products, eq(products.id, productSizes.productId))
+			.where(
+				and(eq(products.isActive, true), isNull(products.deletedAt), gt(productSizes.stock, 0))
+			)
+	)
 		.map((r) => r.label)
 		.sort(compareSizes);
 
 	// Rating & jumlah ulasan untuk kartu produk
-	const stats = getProductStats(items.map((i) => i.id));
+	const stats = await getProductStats(items.map((i) => i.id));
 	return {
-		items: attachPromos(db, items, now).map((i) => ({
+		items: (await attachPromos(db, items, now)).map((i) => ({
 			...i,
 			rating: stats.get(i.id)?.rating ?? null,
 			reviewCount: stats.get(i.id)?.reviewCount ?? 0,
@@ -150,11 +154,11 @@ export async function findActiveProductBySlug(slug: string) {
 		.leftJoin(categories, eq(categories.id, products.categoryId))
 		.where(and(eq(products.slug, slug), eq(products.isActive, true), isNull(products.deletedAt)))
 		.limit(1);
-	return prod ? attachPromos(db, [prod])[0] : null;
+	return prod ? (await attachPromos(db, [prod]))[0] : null;
 }
 
 /** Paket bundling aktif yang menyertakan produk ini. */
-export function listBundlesContaining(productId: number) {
+export async function listBundlesContaining(productId: number) {
 	return db
 		.select({
 			id: bundles.id,
@@ -193,7 +197,7 @@ export async function getProductGallery(productId: number, mainImage: string | n
 /** Ambang stok menipis (pengaturan toko) + pilihan ukuran produk dengan stoknya. */
 export async function getProductStockInfo(productId: number) {
 	const { lowStock } = await getSettings();
-	return { lowStock, sizes: getSizes(db, productId) };
+	return { lowStock, sizes: await getSizes(db, productId) };
 }
 
 /* ---------------------------------------------------------------- bundling */
@@ -310,7 +314,9 @@ export async function getBundleDetail(slug: string) {
 		bundle: b,
 		lowStock,
 		// Komponen ber-ukuran: pelanggan wajib memilih ukuran tiap komponen (stok per ukuran)
-		components: comps.map((c) => ({ ...c, sizes: getSizes(db, c.productId) })),
+		components: await Promise.all(
+			comps.map(async (c) => ({ ...c, sizes: await getSizes(db, c.productId) }))
+		),
 		normalPrice,
 		savings: Math.max(0, normalPrice - b.price),
 		effectiveStock: effectiveBundleStock(

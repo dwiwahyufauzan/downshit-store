@@ -1,6 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '#lib/server/db';
+import { dbErrno } from '#lib/server/db/retry';
 import { users } from '#lib/server/db/schema';
 import { createSession, hashPassword, homeFor } from '#lib/server/auth';
 import { claimableWelcomeRules } from '#lib/server/personal-vouchers';
@@ -32,8 +33,8 @@ export const actions: Actions = {
 			phone: String(raw.phone ?? '')
 		};
 
-		// Batasi pendaftaran massal: 10 permintaan per IP per menit (TC-002-07; di memori)
-		if (rateLimit(`register|${clientIp(getClientAddress)}`, 10, 60_000)) {
+		// Batasi pendaftaran massal: 10 permintaan per IP per menit (TC-002-07)
+		if (await rateLimit(`register|${clientIp(getClientAddress)}`, 10, 60_000)) {
 			return fail(429, {
 				errors: {} as RegisterFieldErrors,
 				values,
@@ -75,19 +76,17 @@ export const actions: Actions = {
 
 		let newUser: typeof users.$inferSelect;
 		try {
-			[newUser] = await db
-				.insert(users)
-				.values({
-					name,
-					email,
-					phone: phone || null,
-					passwordHash,
-					role: 'konsumen'
-				})
-				.returning();
+			const [res] = await db.insert(users).values({
+				name,
+				email,
+				phone: phone || null,
+				passwordHash,
+				role: 'konsumen'
+			});
+			[newUser] = await db.select().from(users).where(eq(users.id, res.insertId)).limit(1);
 		} catch (e) {
 			// Dua pendaftaran bersamaan dengan email sama: indeks unik menang
-			if ((e as { code?: string }).code?.startsWith('SQLITE_CONSTRAINT')) {
+			if (dbErrno(e) === 1062) {
 				const errors: RegisterFieldErrors = { email: ['Email sudah terdaftar'] };
 				return fail(400, { errors, values });
 			}
@@ -105,7 +104,7 @@ export const actions: Actions = {
 		await createSession(newUser.id, cookies);
 
 		// Pengguna baru diarahkan ke halaman voucher bila ada voucher selamat datang yang bisa diklaim
-		const hasWelcome = claimableWelcomeRules(db, newUser.id).length > 0;
+		const hasWelcome = (await claimableWelcomeRules(db, newUser.id)).length > 0;
 
 		redirect(303, hasWelcome ? '/profil/voucher?baru=1' : '/produk');
 	}

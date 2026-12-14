@@ -19,7 +19,7 @@ import type { Actions, PageServerLoad } from './$types';
 /** Transaksi simulasi milik pelanggan yang sedang login; selain itu 404 (tidak membocorkan keberadaan). */
 async function ownTransaction(token: string, userId: number) {
 	if (!isSimulator()) throw error(404, 'Not found');
-	const sim = getSimByToken(token);
+	const sim = await getSimByToken(token);
 	if (!sim) throw error(404, 'Transaksi tidak ditemukan');
 	const [row] = await db
 		.select({
@@ -38,7 +38,7 @@ async function ownTransaction(token: string, userId: number) {
 
 /** Meneruskan status simulator ke toko, seperti notifikasi Midtrans yang sampai ke webhook. */
 async function pushToShop(gatewayOrderId: string) {
-	const st = getSimStatus(gatewayOrderId);
+	const st = await getSimStatus(gatewayOrderId);
 	if (st) await applyGatewayStatus(st);
 }
 
@@ -71,7 +71,7 @@ export const actions: Actions = {
 		const user = requireRole(locals, 'konsumen');
 		const { sim } = await ownTransaction(params.token, user.id);
 		const channel = String((await request.formData()).get('channel') ?? '');
-		if (simChooseChannel(params.token, channel) === 'invalid') {
+		if ((await simChooseChannel(params.token, channel)) === 'invalid') {
 			return fail(400, { message: 'Saluran tidak valid atau transaksi sudah berakhir' });
 		}
 		await pushToShop(sim.gatewayOrderId);
@@ -85,7 +85,7 @@ export const actions: Actions = {
 		if (!['settlement', 'deny', 'expire'].includes(outcome)) {
 			return fail(400, { message: 'Hasil simulasi tidak dikenal' });
 		}
-		if (simSetOutcome(params.token, outcome as SimOutcome) === 'invalid') {
+		if ((await simSetOutcome(params.token, outcome as SimOutcome)) === 'invalid') {
 			return fail(400, { message: 'Pilih saluran dulu, atau transaksi sudah berakhir' });
 		}
 		await pushToShop(sim.gatewayOrderId);

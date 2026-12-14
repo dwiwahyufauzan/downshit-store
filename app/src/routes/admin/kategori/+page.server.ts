@@ -50,11 +50,11 @@ export const actions = {
 		const d = parsed.data;
 
 		// Nama kategori unik (tanpa membedakan huruf besar/kecil)
-		const dup = db
+		const [dup] = await db
 			.select({ id: categories.id })
 			.from(categories)
 			.where(sql`lower(${categories.name}) = lower(${d.name})`)
-			.get();
+			.limit(1);
 		if (dup)
 			return fail(400, {
 				action: 'create',
@@ -65,17 +65,15 @@ export const actions = {
 		for (let attempt = 0; ; attempt++) {
 			const slug = await uniqueSlug(categories, categories.slug, slugify(d.name));
 			try {
-				await transact((tx) => {
-					const res = tx
+				await transact(async (tx) => {
+					const [res] = await tx
 						.insert(categories)
-						.values({ name: d.name, slug, description: d.description ?? null })
-						.returning({ id: categories.id })
-						.get();
-					logActivity(
+						.values({ name: d.name, slug, description: d.description ?? null });
+					await logActivity(
 						admin.id,
 						'category.create',
 						'category',
-						res.id,
+						Number(res.insertId),
 						`Kategori dibuat: ${d.name}`,
 						tx
 					);
@@ -115,18 +113,18 @@ export const actions = {
 		}
 		const d = parsed.data;
 
-		const cur = db
+		const [cur] = await db
 			.select({ id: categories.id })
 			.from(categories)
 			.where(eq(categories.id, id))
-			.get();
+			.limit(1);
 		if (!cur) return fail(404, { message: 'Kategori tidak ditemukan (mungkin sudah dihapus).' });
 
-		const dup = db
+		const [dup] = await db
 			.select({ id: categories.id })
 			.from(categories)
 			.where(and(sql`lower(${categories.name}) = lower(${d.name})`, ne(categories.id, id)))
-			.get();
+			.limit(1);
 		if (dup) {
 			return fail(400, {
 				action: 'update',
@@ -137,12 +135,19 @@ export const actions = {
 		}
 
 		// Slug tidak berubah saat nama diganti (URL/filter stabil)
-		await transact((tx) => {
-			tx.update(categories)
+		await transact(async (tx) => {
+			await tx
+				.update(categories)
 				.set({ name: d.name, description: d.description ?? null })
-				.where(eq(categories.id, id))
-				.run();
-			logActivity(admin.id, 'category.update', 'category', id, `Kategori diubah: ${d.name}`, tx);
+				.where(eq(categories.id, id));
+			await logActivity(
+				admin.id,
+				'category.update',
+				'category',
+				id,
+				`Kategori diubah: ${d.name}`,
+				tx
+			);
 		});
 
 		return { success: true, message: `Kategori "${d.name}" diperbarui.` };
@@ -154,8 +159,14 @@ export const actions = {
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID kategori tidak valid' });
 
-		const result = await transact((tx) => {
-			const cat = tx.select().from(categories).where(eq(categories.id, id)).get();
+		const result = await transact(async (tx) => {
+			// Kunci kategori: produk baru yang memakainya (FK menahan kunci baca pada baris ini) menunggu / terlihat di hitungan
+			const [cat] = await tx
+				.select()
+				.from(categories)
+				.where(eq(categories.id, id))
+				.limit(1)
+				.for('update');
 			if (!cat)
 				return {
 					ok: false as const,
@@ -163,11 +174,10 @@ export const actions = {
 					status: 404
 				};
 
-			const usage = tx
+			const [usage] = await tx
 				.select({ n: count() })
 				.from(products)
-				.where(and(eq(products.categoryId, id), isNull(products.deletedAt)))
-				.get();
+				.where(and(eq(products.categoryId, id), isNull(products.deletedAt)));
 			const n = usage?.n ?? 0;
 			if (n > 0) {
 				return {
@@ -177,8 +187,15 @@ export const actions = {
 				};
 			}
 
-			tx.delete(categories).where(eq(categories.id, id)).run();
-			logActivity(admin.id, 'category.delete', 'category', id, `Kategori dihapus: ${cat.name}`, tx);
+			await tx.delete(categories).where(eq(categories.id, id));
+			await logActivity(
+				admin.id,
+				'category.delete',
+				'category',
+				id,
+				`Kategori dihapus: ${cat.name}`,
+				tx
+			);
 			return { ok: true as const, name: cat.name };
 		});
 

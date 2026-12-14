@@ -4,9 +4,9 @@ import { idParam } from '#lib/server/sql';
 import { listWishlist, removeFromWishlist } from '#lib/server/wishlist';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = ({ locals }) => {
+export const load: PageServerLoad = async ({ locals }) => {
 	const user = requireRole(locals, 'konsumen');
-	return { items: listWishlist(user.id) };
+	return { items: await listWishlist(user.id) };
 };
 
 export const actions: Actions = {
@@ -17,7 +17,7 @@ export const actions: Actions = {
 		if (!productId) return fail(400, { message: 'Produk tidak valid.' });
 
 		// Hanya baris milik pengguna ini yang bisa terhapus (id produk dari form dicocokkan dengan user_id)
-		removeFromWishlist(user.id, productId);
+		await removeFromWishlist(user.id, productId);
 		return { success: true, message: 'Dihapus dari favorit.' };
 	}
 };

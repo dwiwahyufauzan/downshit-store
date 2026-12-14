@@ -81,19 +81,19 @@ export const actions = {
 
 		if (!id) return fail(400, { message: 'ID bundling tidak valid' });
 
-		const result = await transact((tx) => {
-			const b = tx.select().from(bundles).where(eq(bundles.id, id)).get();
+		const result = await transact(async (tx) => {
+			// Kunci baris paket: pesanan serentak (yang mengurangi kuota paket) menunggu sampai penghapusan selesai
+			const [b] = await tx.select().from(bundles).where(eq(bundles.id, id)).limit(1).for('update');
 			if (!b || b.deletedAt) return { error: 'Paket bundling tidak ditemukan atau sudah dihapus.' };
 
 			// Pernah dipesan atau punya jejak mutasi stok → soft delete (riwayat aman); selain itu hapus permanen
-			const ordered = tx
+			const [ordered] = await tx
 				.select({ id: orderItems.id })
 				.from(orderItems)
 				.where(eq(orderItems.bundleId, id))
-				.limit(1)
-				.get();
+				.limit(1);
 			// mutasi "stok awal" otomatis bukan riwayat nyata (ikut terhapus bila paket belum pernah dipakai)
-			const moved = tx
+			const [moved] = await tx
 				.select({ id: stockMovements.id })
 				.from(stockMovements)
 				.where(
@@ -106,16 +106,15 @@ export const actions = {
 						)
 					)
 				)
-				.limit(1)
-				.get();
+				.limit(1);
 
 			if (ordered || moved) {
-				tx.update(bundles)
+				await tx
+					.update(bundles)
 					.set({ isActive: false, deletedAt: new Date().toISOString() })
-					.where(eq(bundles.id, id))
-					.run();
-				tx.delete(cartItems).where(eq(cartItems.bundleId, id)).run();
-				logActivity(
+					.where(eq(bundles.id, id));
+				await tx.delete(cartItems).where(eq(cartItems.bundleId, id));
+				await logActivity(
 					admin.id,
 					'bundle.delete',
 					'bundle',
@@ -126,10 +125,10 @@ export const actions = {
 				return { ok: true as const, mode: 'soft' as const, name: b.name, imageUrl: null };
 			}
 
-			tx.delete(stockMovements).where(eq(stockMovements.bundleId, id)).run();
-			tx.delete(bundleItems).where(eq(bundleItems.bundleId, id)).run();
-			tx.delete(bundles).where(eq(bundles.id, id)).run();
-			logActivity(
+			await tx.delete(stockMovements).where(eq(stockMovements.bundleId, id));
+			await tx.delete(bundleItems).where(eq(bundleItems.bundleId, id));
+			await tx.delete(bundles).where(eq(bundles.id, id));
+			await logActivity(
 				admin.id,
 				'bundle.delete',
 				'bundle',

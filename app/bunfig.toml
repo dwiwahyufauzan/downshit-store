@@ -1,0 +1,3 @@
+# Hanya berlaku untuk `bun test` (runner bawaan Bun). Proyek ini memakai Vitest: lihat vite.config.ts.
+[test]
+preload = ["./tests/setup/bun-guard.ts"]

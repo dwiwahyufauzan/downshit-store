@@ -1,16 +1,7 @@
 export function dbErrno(e: unknown): number | undefined {
-	const x = e as {
-		errno?: number;
-		code?: string;
-		cause?: { errno?: number; code?: string };
-	} | null;
+	const x = e as { errno?: number; cause?: { errno?: number } } | null; // Drizzle membungkus error mysql2 di `.cause`
 	if (x?.errno !== undefined) return x.errno;
 	if (x?.cause?.errno !== undefined) return x.cause.errno;
-
-	// Fallback untuk SQLite constraint / busy
-	const code = x?.code ?? x?.cause?.code;
-	if (code === 'SQLITE_CONSTRAINT' || code === 'SQLITE_CONSTRAINT_UNIQUE') return 1062;
-	if (code === 'SQLITE_BUSY') return 1205;
 
 	return undefined;
 }

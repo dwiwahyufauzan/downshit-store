@@ -43,8 +43,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 		// voucher pribadi yang bisa dipakai + yang bisa diklaim (lencana di pintasan "Voucher saya")
 		activeVouchers:
 			sessionUser.role === 'konsumen'
-				? listPersonalVouchers(db, sessionUser.id).filter((v) => v.state === 'aktif').length +
-					claimableWelcomeRules(db, sessionUser.id).length
+				? (await listPersonalVouchers(db, sessionUser.id)).filter((v) => v.state === 'aktif')
+						.length + (await claimableWelcomeRules(db, sessionUser.id)).length
 				: 0,
 		profile: {
 			...userData,
@@ -93,7 +93,7 @@ export const actions: Actions = {
 
 	updatePassword: async ({ request, locals, cookies }) => {
 		const sessionUser = requireUser(locals);
-		if (rateLimit(`pwd|${sessionUser.id}`, 5, 15 * 60_000)) {
+		if (await rateLimit(`pwd|${sessionUser.id}`, 5, 15 * 60_000)) {
 			return fail(429, {
 				passwordError: 'Terlalu banyak percobaan ganti password. Coba lagi dalam 15 menit.'
 			});

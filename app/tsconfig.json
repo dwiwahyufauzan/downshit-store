@@ -11,6 +11,8 @@
 	},
 	"include": [
 		"src",
+		"tests",
+		"scripts",
 		"vite.config.ts",
 		"prettier.config.js",
 		"eslint.config.js",

@@ -56,9 +56,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	const totalPages = Math.max(1, Math.ceil(total / perPage));
 
 	// Rekomendasi: sesuai riwayat belanja, terlaris, dan rating tertinggi (rak tidak saling mengulang)
-	const forYou = getForUser(user.id, 4);
-	const bestSellers = getBestSellers({ limit: 4, excludeIds: forYou.map((p) => p.id) });
-	const topRated = getTopRated({
+	const forYou = await getForUser(user.id, 4);
+	const bestSellers = await getBestSellers({ limit: 4, excludeIds: forYou.map((p) => p.id) });
+	const topRated = await getTopRated({
 		limit: 4,
 		excludeIds: [...forYou, ...bestSellers].map((p) => p.id)
 	});

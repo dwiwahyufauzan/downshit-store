@@ -1,14 +1,24 @@
-import { sqliteTable, integer, text, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+	mysqlTable,
+	int,
+	bigint,
+	boolean,
+	varchar,
+	text,
+	index,
+	uniqueIndex
+} from 'drizzle-orm/mysql-core';
 import { sql } from 'drizzle-orm';
 
-const id = () => integer('id').primaryKey({ autoIncrement: true });
+const id = () => int('id').primaryKey().autoincrement();
 /** Semua timestamp disimpan ISO-8601 UTC ('2026-11-14T04:16:11.123Z') agar urutan string = urutan waktu. */
-export const NOW_ISO = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
+export const NOW_ISO = sql`(concat(left(date_format(utc_timestamp(3), '%Y-%m-%dT%H:%i:%s.%f'), 23), 'Z'))`;
 const nowIso = () => new Date().toISOString();
-// $defaultFn/$onUpdateFn dijalankan aplikasi, jadi tetap ISO walau DDL tabel lama masih CURRENT_TIMESTAMP
-const createdAt = () => text('created_at').notNull().default(NOW_ISO).$defaultFn(nowIso);
+// $defaultFn/$onUpdateFn dijalankan aplikasi; DEFAULT di DDL hanya cadangan untuk SQL manual
+const isoAt = (name: string) => varchar(name, { length: 24 });
+const createdAt = () => isoAt('created_at').notNull().default(NOW_ISO).$defaultFn(nowIso);
 const updatedAt = () =>
-	text('updated_at').notNull().default(NOW_ISO).$defaultFn(nowIso).$onUpdateFn(nowIso);
+	isoAt('updated_at').notNull().default(NOW_ISO).$defaultFn(nowIso).$onUpdateFn(nowIso);
 
 export const ORDER_STATUS = [
 	'menunggu_pembayaran',
@@ -20,12 +30,12 @@ export const ORDER_STATUS = [
 ] as const;
 
 /* ---------- 1. Pengguna (users & sessions) ---------- */
-export const users = sqliteTable(
+export const users = mysqlTable(
 	'users',
 	{
 		id: id(),
 		name: text('name').notNull(),
-		email: text('email').notNull(),
+		email: varchar('email', { length: 255 }).notNull(),
 		phone: text('phone'),
 		// Teks alamat lengkap gabungan (tampilan admin / data lama); sumber utamanya kolom address_* di bawah
 		address: text('address'),
@@ -38,79 +48,77 @@ export const users = sqliteTable(
 		// Kode desa/kelurahan (Kemendagri, mis. 32.13.01.2001): memuat kode kecamatan, kota, dan provinsinya
 		addressVillageCode: text('address_village_code'),
 		passwordHash: text('password_hash').notNull(),
-		role: text('role', { enum: ['owner', 'admin', 'konsumen'] })
+		role: varchar('role', { length: 30, enum: ['owner', 'admin', 'konsumen'] })
 			.notNull()
 			.default('konsumen'),
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-		mustChangePassword: integer('must_change_password', { mode: 'boolean' })
-			.notNull()
-			.default(false),
+		isActive: boolean('is_active').notNull().default(true),
+		mustChangePassword: boolean('must_change_password').notNull().default(false),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
 	(t) => [uniqueIndex('uq_users_email').on(t.email), index('idx_users_role').on(t.role)]
 );
 
-export const sessions = sqliteTable(
+export const sessions = mysqlTable(
 	'sessions',
 	{
-		id: text('id').primaryKey(), // sha256(token)
-		userId: integer('user_id')
+		id: varchar('id', { length: 64 }).primaryKey(), // sha256(token)
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		expiresAt: text('expires_at').notNull(),
+		expiresAt: varchar('expires_at', { length: 24 }).notNull(),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_sessions_user').on(t.userId)]
 );
 
 /** Token lupa password (hanya hash-nya yang disimpan); sekali pakai dan kedaluwarsa. */
-export const passwordResets = sqliteTable(
+export const passwordResets = mysqlTable(
 	'password_resets',
 	{
 		id: id(),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		tokenHash: text('token_hash').notNull(), // sha256(token)
-		expiresAt: text('expires_at').notNull(),
-		usedAt: text('used_at'),
+		tokenHash: varchar('token_hash', { length: 64 }).notNull(), // sha256(token)
+		expiresAt: varchar('expires_at', { length: 24 }).notNull(),
+		usedAt: varchar('used_at', { length: 24 }),
 		createdAt: createdAt()
 	},
 	(t) => [uniqueIndex('uq_pwreset_token').on(t.tokenHash), index('idx_pwreset_user').on(t.userId)]
 );
 
 /* ---------- 2. Katalog (kategori, produk, bundling) ---------- */
-export const categories = sqliteTable(
+export const categories = mysqlTable(
 	'categories',
 	{
 		id: id(),
 		name: text('name').notNull(),
-		slug: text('slug').notNull(),
+		slug: varchar('slug', { length: 255 }).notNull(),
 		description: text('description'),
 		createdAt: createdAt()
 	},
 	(t) => [uniqueIndex('uq_categories_slug').on(t.slug)]
 );
 
-export const products = sqliteTable(
+export const products = mysqlTable(
 	'products',
 	{
 		id: id(),
-		categoryId: integer('category_id').references(() => categories.id, { onDelete: 'set null' }),
+		categoryId: int('category_id').references(() => categories.id, { onDelete: 'set null' }),
 		name: text('name').notNull(),
-		slug: text('slug').notNull(),
+		slug: varchar('slug', { length: 255 }).notNull(),
 		description: text('description'),
-		price: integer('price').notNull(),
-		stock: integer('stock').notNull().default(0),
+		price: int('price').notNull(),
+		stock: int('stock').notNull().default(0),
 		// Berat satuan (gram) untuk hitung ongkir; paket bundling = jumlah berat komponennya
-		weightGrams: integer('weight_grams').notNull().default(300),
+		weightGrams: int('weight_grams').notNull().default(300),
 		imageUrl: text('image_url'),
-		isBundleable: integer('is_bundleable', { mode: 'boolean' }).notNull().default(true),
+		isBundleable: boolean('is_bundleable').notNull().default(true),
 		// false = produk eksklusif: tidak ikut dihitung untuk potongan voucher (paket bundling selalu tak berlaku voucher)
-		voucherEligible: integer('voucher_eligible', { mode: 'boolean' }).notNull().default(true),
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-		deletedAt: text('deleted_at'),
+		voucherEligible: boolean('voucher_eligible').notNull().default(true),
+		isActive: boolean('is_active').notNull().default(true),
+		deletedAt: varchar('deleted_at', { length: 24 }),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -124,18 +132,18 @@ export const products = sqliteTable(
  * Promo produk (harga coret): satu promo per produk, berlaku selama aktif dan dalam periode. Produk isi paket bundling
  * dan paket bundling sendiri tidak boleh dipromo (dijaga aplikasi di `promos.ts` dan validasi bundling).
  */
-export const productPromos = sqliteTable(
+export const productPromos = mysqlTable(
 	'product_promos',
 	{
 		id: id(),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
-		type: text('type', { enum: ['percent', 'fixed'] }).notNull(), // percent: 1–90 · fixed: potongan Rp
-		value: integer('value').notNull(),
-		startsAt: text('starts_at'),
-		endsAt: text('ends_at'),
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+		type: varchar('type', { length: 30, enum: ['percent', 'fixed'] }).notNull(), // percent: 1–90 · fixed: potongan Rp
+		value: int('value').notNull(),
+		startsAt: varchar('starts_at', { length: 24 }),
+		endsAt: varchar('ends_at', { length: 24 }),
+		isActive: boolean('is_active').notNull().default(true),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -143,18 +151,30 @@ export const productPromos = sqliteTable(
 );
 
 /**
+ * Jumlah terjual per produk (agregat pesanan terbayar), disegarkan berkala oleh `refreshProductSales`
+ * (recommendations.ts). Halaman publik membaca tabel kecil ini, bukan menghitung ulang seluruh `order_items`
+ * di setiap permintaan (biayanya tumbuh sebanding jumlah pesanan). Produk tanpa penjualan tidak punya baris.
+ */
+export const productSales = mysqlTable('product_sales', {
+	productId: int('product_id')
+		.primaryKey()
+		.references(() => products.id, { onDelete: 'cascade' }),
+	sold: int('sold').notNull().default(0)
+});
+
+/**
  * Galeri foto produk (satu produk bisa memiliki banyak foto).
  * `products.imageUrl` tetap disimpan sebagai foto utama (thumbnail katalog & kompatibilitas).
  */
-export const productImages = sqliteTable(
+export const productImages = mysqlTable(
 	'product_images',
 	{
 		id: id(),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
 		imageUrl: text('image_url').notNull(),
-		sortOrder: integer('sort_order').notNull().default(0),
+		sortOrder: int('sort_order').notNull().default(0),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_product_images_product').on(t.productId)]
@@ -164,61 +184,61 @@ export const productImages = sqliteTable(
  * Ukuran produk (S/M/L/XL, 30/32, dst.) dengan stok masing-masing. Produk tanpa baris di sini = tanpa ukuran.
  * Invarian: untuk produk ber-ukuran, `products.stock` = SUM(product_sizes.stock) (dijaga di lib/server/stock.ts).
  */
-export const productSizes = sqliteTable(
+export const productSizes = mysqlTable(
 	'product_sizes',
 	{
 		id: id(),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
-		label: text('label').notNull(),
-		stock: integer('stock').notNull().default(0),
-		sortOrder: integer('sort_order').notNull().default(0),
+		label: varchar('label', { length: 100 }).notNull(),
+		stock: int('stock').notNull().default(0),
+		sortOrder: int('sort_order').notNull().default(0),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
 	(t) => [uniqueIndex('uq_product_size').on(t.productId, t.label)]
 );
 
-export const bundles = sqliteTable(
+export const bundles = mysqlTable(
 	'bundles',
 	{
 		id: id(),
 		name: text('name').notNull(),
-		slug: text('slug').notNull(),
+		slug: varchar('slug', { length: 255 }).notNull(),
 		description: text('description'),
-		price: integer('price').notNull(),
-		stock: integer('stock').notNull().default(0),
+		price: int('price').notNull(),
+		stock: int('stock').notNull().default(0),
 		imageUrl: text('image_url'),
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
-		deletedAt: text('deleted_at'),
+		isActive: boolean('is_active').notNull().default(true),
+		deletedAt: varchar('deleted_at', { length: 24 }),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
 	(t) => [uniqueIndex('uq_bundles_slug').on(t.slug)]
 );
 
-export const bundleItems = sqliteTable(
+export const bundleItems = mysqlTable(
 	'bundle_items',
 	{
 		id: id(),
-		bundleId: integer('bundle_id')
+		bundleId: int('bundle_id')
 			.notNull()
 			.references(() => bundles.id, { onDelete: 'cascade' }),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'restrict' }),
-		quantity: integer('quantity').notNull().default(1)
+		quantity: int('quantity').notNull().default(1)
 	},
 	(t) => [uniqueIndex('uq_bundle_product').on(t.bundleId, t.productId)]
 );
 
 /* ---------- 3. Keranjang (carts & cart_items) ---------- */
-export const carts = sqliteTable(
+export const carts = mysqlTable(
 	'carts',
 	{
 		id: id(),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
 		updatedAt: updatedAt()
@@ -226,20 +246,20 @@ export const carts = sqliteTable(
 	(t) => [uniqueIndex('uq_carts_user').on(t.userId)]
 );
 
-export const cartItems = sqliteTable(
+export const cartItems = mysqlTable(
 	'cart_items',
 	{
 		id: id(),
-		cartId: integer('cart_id')
+		cartId: int('cart_id')
 			.notNull()
 			.references(() => carts.id, { onDelete: 'cascade' }),
-		productId: integer('product_id').references(() => products.id, { onDelete: 'cascade' }),
-		bundleId: integer('bundle_id').references(() => bundles.id, { onDelete: 'cascade' }),
-		quantity: integer('quantity').notNull().default(1),
+		productId: int('product_id').references(() => products.id, { onDelete: 'cascade' }),
+		bundleId: int('bundle_id').references(() => bundles.id, { onDelete: 'cascade' }),
+		quantity: int('quantity').notNull().default(1),
 		// Produk: label ukuran ('' = tanpa ukuran). Bundling: pilihan ukuran komponen, mis. "12:L|15:M".
-		size: text('size').notNull().default(''),
+		size: varchar('size', { length: 100 }).notNull().default(''),
 		// Dicentang di halaman keranjang = ikut checkout. Yang tidak dicentang tetap tersimpan di keranjang.
-		isSelected: integer('is_selected', { mode: 'boolean' }).notNull().default(true)
+		isSelected: boolean('is_selected').notNull().default(true)
 	},
 	(t) => [
 		index('idx_ci_cart').on(t.cartId),
@@ -251,14 +271,14 @@ export const cartItems = sqliteTable(
 
 /* ---------- 3b. Favorit (wishlist) ---------- */
 /** Produk yang disimpan konsumen; satu baris per (pengguna, produk). Ikut terhapus bersama pengguna/produk. */
-export const wishlists = sqliteTable(
+export const wishlists = mysqlTable(
 	'wishlists',
 	{
 		id: id(),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
 		createdAt: createdAt()
@@ -270,24 +290,26 @@ export const wishlists = sqliteTable(
 );
 
 /* ---------- 4. Pesanan, Item & Snapshot Komponen ---------- */
-export const orders = sqliteTable(
+export const orders = mysqlTable(
 	'orders',
 	{
 		id: id(),
-		code: text('code').notNull(), // DWN-261114-XXXX
-		userId: integer('user_id')
+		code: varchar('code', { length: 64 }).notNull(), // DWN-261114-XXXX
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'restrict' }),
-		status: text('status', { enum: ORDER_STATUS }).notNull().default('menunggu_pembayaran'),
-		subtotal: integer('subtotal').notNull(),
-		shippingCost: integer('shipping_cost').notNull().default(0),
+		status: varchar('status', { length: 30, enum: ORDER_STATUS })
+			.notNull()
+			.default('menunggu_pembayaran'),
+		subtotal: int('subtotal').notNull(),
+		shippingCost: int('shipping_cost').notNull().default(0),
 		// Potongan voucher (Rp). `subtotal` tetap harga kotor barang; total = subtotal - discount + shippingCost
-		discount: integer('discount').notNull().default(0),
+		discount: int('discount').notNull().default(0),
 		voucherCode: text('voucher_code'),
 		// Voucher gratis ongkir / potongan ongkir (terpisah dari diskon barang). total = subtotal − discount + shippingCost − shippingDiscount
-		shippingDiscount: integer('shipping_discount').notNull().default(0),
+		shippingDiscount: int('shipping_discount').notNull().default(0),
 		shippingVoucherCode: text('shipping_voucher_code'),
-		total: integer('total').notNull(),
+		total: int('total').notNull(),
 		recipientName: text('recipient_name').notNull(),
 		recipientPhone: text('recipient_phone').notNull(),
 		shippingAddress: text('shipping_address').notNull(),
@@ -297,9 +319,9 @@ export const orders = sqliteTable(
 		shippingService: text('shipping_service'), // mis. "JNE Reguler"
 		shippingEtd: text('shipping_etd'), // mis. "2-3 hari"
 		notes: text('notes'),
-		expiresAt: text('expires_at'),
+		expiresAt: varchar('expires_at', { length: 24 }),
 		cancelReason: text('cancel_reason'),
-		cancelledAt: text('cancelled_at'),
+		cancelledAt: varchar('cancelled_at', { length: 24 }),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -311,59 +333,59 @@ export const orders = sqliteTable(
 	]
 );
 
-export const orderItems = sqliteTable(
+export const orderItems = mysqlTable(
 	'order_items',
 	{
 		id: id(),
-		orderId: integer('order_id')
+		orderId: int('order_id')
 			.notNull()
 			.references(() => orders.id, { onDelete: 'cascade' }),
-		itemType: text('item_type', { enum: ['product', 'bundle'] }).notNull(),
-		productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
-		bundleId: integer('bundle_id').references(() => bundles.id, { onDelete: 'set null' }),
+		itemType: varchar('item_type', { length: 30, enum: ['product', 'bundle'] }).notNull(),
+		productId: int('product_id').references(() => products.id, { onDelete: 'set null' }),
+		bundleId: int('bundle_id').references(() => bundles.id, { onDelete: 'set null' }),
 		itemName: text('item_name').notNull(), // snapshot nama
-		unitPrice: integer('unit_price').notNull(), // snapshot harga
-		quantity: integer('quantity').notNull(),
-		subtotal: integer('subtotal').notNull(),
-		size: text('size').notNull().default('') // snapshot ukuran (bundling: pilihan komponen)
+		unitPrice: int('unit_price').notNull(), // snapshot harga
+		quantity: int('quantity').notNull(),
+		subtotal: int('subtotal').notNull(),
+		size: varchar('size', { length: 100 }).notNull().default('') // snapshot ukuran (bundling: pilihan komponen)
 	},
 	(t) => [index('idx_oi_order').on(t.orderId)]
 );
 
-export const orderItemComponents = sqliteTable(
+export const orderItemComponents = mysqlTable(
 	'order_item_components',
 	{
 		id: id(),
-		orderItemId: integer('order_item_id')
+		orderItemId: int('order_item_id')
 			.notNull()
 			.references(() => orderItems.id, { onDelete: 'cascade' }),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'restrict' }),
-		quantity: integer('quantity').notNull(), // total unit fisik produk
-		size: text('size').notNull().default('') // ukuran komponen yang dipotong stoknya
+		quantity: int('quantity').notNull(), // total unit fisik produk
+		size: varchar('size', { length: 100 }).notNull().default('') // ukuran komponen yang dipotong stoknya
 	},
 	(t) => [index('idx_oic_item').on(t.orderItemId)]
 );
 
 /* ---------- 4b. Ulasan produk ---------- */
 /** Satu ulasan per (pesanan, produk); hanya pembeli dari pesanan berstatus `selesai` yang boleh menulis. */
-export const reviews = sqliteTable(
+export const reviews = mysqlTable(
 	'reviews',
 	{
 		id: id(),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		orderId: integer('order_id')
+		orderId: int('order_id')
 			.notNull()
 			.references(() => orders.id, { onDelete: 'cascade' }),
-		rating: integer('rating').notNull(), // 1–5 (divalidasi di aplikasi)
+		rating: int('rating').notNull(), // 1–5 (divalidasi di aplikasi)
 		comment: text('comment'),
-		isVisible: integer('is_visible', { mode: 'boolean' }).notNull().default(true), // moderasi admin
+		isVisible: boolean('is_visible').notNull().default(true), // moderasi admin
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -375,30 +397,33 @@ export const reviews = sqliteTable(
 );
 
 /* ---------- 5. Pembayaran & Pengiriman ---------- */
-export const payments = sqliteTable(
+export const payments = mysqlTable(
 	'payments',
 	{
 		id: id(),
-		orderId: integer('order_id')
+		orderId: int('order_id')
 			.notNull()
 			.references(() => orders.id, { onDelete: 'cascade' }),
 		// 'transfer_bank' (bukti diunggah, diverifikasi admin) atau grup gateway: 'ewallet' | 'qris' | 'va' | 'minimarket'
-		method: text('method').notNull().default('transfer_bank'),
-		amount: integer('amount').notNull(),
+		method: varchar('method', { length: 30 }).notNull().default('transfer_bank'),
+		amount: int('amount').notNull(),
 		proofUrl: text('proof_url'),
 		// ---- khusus pembayaran online (Midtrans); NULL untuk transfer manual ----
-		gatewayOrderId: text('gateway_order_id'), // order_id unik per percobaan: "<kode>-<n>"
+		gatewayOrderId: varchar('gateway_order_id', { length: 100 }), // order_id unik per percobaan: "<kode>-<n>"
 		gatewayType: text('gateway_type'), // payment_type dari Midtrans: gopay, qris, bank_transfer, cstore, …
 		gatewayTxId: text('gateway_tx_id'), // transaction_id dari Midtrans
 		paymentCode: text('payment_code'), // nomor VA / kode bayar minimarket / bill key
 		redirectUrl: text('redirect_url'), // halaman bayar Midtrans (Snap)
-		expiresAt: text('expires_at'), // batas bayar transaksi di gateway
-		status: text('status', { enum: ['menunggu', 'dikonfirmasi', 'ditolak', 'dikembalikan'] })
+		expiresAt: varchar('expires_at', { length: 24 }), // batas bayar transaksi di gateway
+		status: varchar('status', {
+			length: 30,
+			enum: ['menunggu', 'dikonfirmasi', 'ditolak', 'dikembalikan']
+		})
 			.notNull()
 			.default('menunggu'),
 		note: text('note'),
-		confirmedBy: integer('confirmed_by').references(() => users.id, { onDelete: 'set null' }),
-		confirmedAt: text('confirmed_at'),
+		confirmedBy: int('confirmed_by').references(() => users.id, { onDelete: 'set null' }),
+		confirmedAt: varchar('confirmed_at', { length: 24 }),
 		createdAt: createdAt()
 	},
 	(t) => [
@@ -412,20 +437,23 @@ export const payments = sqliteTable(
  * Transaksi payment gateway SIMULASI (mode PAYMENT_SIMULATOR, pengganti Midtrans untuk demo).
  * Satu baris per percobaan bayar online; tidak dipakai bila Midtrans asli terkonfigurasi.
  */
-export const paymentSimulations = sqliteTable(
+export const paymentSimulations = mysqlTable(
 	'payment_simulations',
 	{
 		id: id(),
-		gatewayOrderId: text('gateway_order_id').notNull(), // = payments.gateway_order_id
-		token: text('token').notNull(), // rahasia di URL halaman bayar simulasi
-		amount: integer('amount').notNull(),
-		method: text('method').notNull(), // grup: ewallet | qris | va | minimarket
+		gatewayOrderId: varchar('gateway_order_id', { length: 100 }).notNull(), // = payments.gateway_order_id
+		token: varchar('token', { length: 100 }).notNull(), // rahasia di URL halaman bayar simulasi
+		amount: int('amount').notNull(),
+		method: varchar('method', { length: 30 }).notNull(), // grup: ewallet | qris | va | minimarket
 		channel: text('channel'), // saluran yang dipilih pelanggan (gopay, bca_va, indomaret, …); NULL = belum memilih
 		paymentCode: text('payment_code'), // nomor VA / kode bayar yang dibangkitkan simulator
-		status: text('status', { enum: ['pending', 'settlement', 'deny', 'expire', 'cancel'] })
+		status: varchar('status', {
+			length: 30,
+			enum: ['pending', 'settlement', 'deny', 'expire', 'cancel']
+		})
 			.notNull()
 			.default('pending'),
-		expiresAt: text('expires_at').notNull(),
+		expiresAt: varchar('expires_at', { length: 24 }).notNull(),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -435,155 +463,158 @@ export const paymentSimulations = sqliteTable(
 	]
 );
 
-export const shipments = sqliteTable(
+export const shipments = mysqlTable(
 	'shipments',
 	{
 		id: id(),
-		orderId: integer('order_id')
+		orderId: int('order_id')
 			.notNull()
 			.references(() => orders.id, { onDelete: 'cascade' }),
 		courier: text('courier'),
 		trackingNumber: text('tracking_number'),
-		status: text('status', { enum: ['belum_dikirim', 'dikirim', 'diterima'] })
+		status: varchar('status', { length: 30, enum: ['belum_dikirim', 'dikirim', 'diterima'] })
 			.notNull()
 			.default('belum_dikirim'),
 		note: text('note'),
-		shippedAt: text('shipped_at'),
-		deliveredAt: text('delivered_at'),
+		shippedAt: varchar('shipped_at', { length: 24 }),
+		deliveredAt: varchar('delivered_at', { length: 24 }),
 		updatedAt: updatedAt()
 	},
 	(t) => [uniqueIndex('uq_ship_order').on(t.orderId)]
 );
 
 /* ---------- 6. Pembelian (Restock) & Mutasi Stok ---------- */
-export const purchases = sqliteTable(
+export const purchases = mysqlTable(
 	'purchases',
 	{
 		id: id(),
-		code: text('code').notNull(), // PBL-261114-001
+		code: varchar('code', { length: 64 }).notNull(), // PBL-261114-001
 		supplierName: text('supplier_name'),
-		purchaseDate: text('purchase_date').notNull(),
-		totalCost: integer('total_cost').notNull().default(0),
+		purchaseDate: varchar('purchase_date', { length: 24 }).notNull(),
+		totalCost: int('total_cost').notNull().default(0),
 		note: text('note'),
 		// dipesan = barang belum tiba (stok BELUM naik); diterima = stok sudah naik; dibatalkan = selesai/dibatalkan
-		status: text('status', { enum: ['dipesan', 'diterima', 'dibatalkan'] })
+		status: varchar('status', { length: 30, enum: ['dipesan', 'diterima', 'dibatalkan'] })
 			.notNull()
 			.default('diterima'),
-		receivedAt: text('received_at'),
-		cancelledAt: text('cancelled_at'),
+		receivedAt: varchar('received_at', { length: 24 }),
+		cancelledAt: varchar('cancelled_at', { length: 24 }),
 		cancelNote: text('cancel_note'),
-		createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+		createdBy: int('created_by').references(() => users.id, { onDelete: 'set null' }),
 		createdAt: createdAt()
 	},
 	(t) => [uniqueIndex('uq_purchases_code').on(t.code)]
 );
 
-export const purchaseItems = sqliteTable(
+export const purchaseItems = mysqlTable(
 	'purchase_items',
 	{
 		id: id(),
-		purchaseId: integer('purchase_id')
+		purchaseId: int('purchase_id')
 			.notNull()
 			.references(() => purchases.id, { onDelete: 'cascade' }),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'restrict' }),
-		quantity: integer('quantity').notNull(),
-		unitCost: integer('unit_cost').notNull().default(0),
-		size: text('size').notNull().default('')
+		quantity: int('quantity').notNull(),
+		unitCost: int('unit_cost').notNull().default(0),
+		size: varchar('size', { length: 100 }).notNull().default('')
 	},
 	(t) => [index('idx_pi_purchase').on(t.purchaseId)]
 );
 
-export const stockMovements = sqliteTable(
+export const stockMovements = mysqlTable(
 	'stock_movements',
 	{
 		id: id(),
-		productId: integer('product_id').references(() => products.id, { onDelete: 'set null' }),
-		bundleId: integer('bundle_id').references(() => bundles.id, { onDelete: 'set null' }),
-		type: text('type', { enum: ['pembelian', 'penjualan', 'pembatalan', 'penyesuaian'] }).notNull(),
-		size: text('size'), // ukuran yang bergerak (null = produk tanpa ukuran / bundling)
-		quantityChange: integer('quantity_change').notNull(),
-		stockAfter: integer('stock_after'), // stok setelah gerakan: per ukuran bila `size` terisi
+		productId: int('product_id').references(() => products.id, { onDelete: 'set null' }),
+		bundleId: int('bundle_id').references(() => bundles.id, { onDelete: 'set null' }),
+		type: varchar('type', {
+			length: 30,
+			enum: ['pembelian', 'penjualan', 'pembatalan', 'penyesuaian']
+		}).notNull(),
+		size: varchar('size', { length: 100 }), // ukuran yang bergerak (null = produk tanpa ukuran / bundling)
+		quantityChange: int('quantity_change').notNull(),
+		stockAfter: int('stock_after'), // stok setelah gerakan: per ukuran bila `size` terisi
 		referenceType: text('reference_type'),
-		referenceId: integer('reference_id'),
+		referenceId: int('reference_id'),
 		note: text('note'),
-		createdBy: integer('created_by').references(() => users.id, { onDelete: 'set null' }),
+		createdBy: int('created_by').references(() => users.id, { onDelete: 'set null' }),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_sm_product').on(t.productId), index('idx_sm_created').on(t.createdAt)]
 );
 
 /* ---------- 7. Aktivitas, Pengaturan & Keamanan ---------- */
-export const activityLogs = sqliteTable(
+export const activityLogs = mysqlTable(
 	'activity_logs',
 	{
 		id: id(),
-		userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
-		action: text('action').notNull(),
+		userId: int('user_id').references(() => users.id, { onDelete: 'set null' }),
+		action: varchar('action', { length: 100 }).notNull(),
 		entity: text('entity'),
-		entityId: integer('entity_id'),
+		entityId: int('entity_id'),
 		description: text('description').notNull(),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_al_created').on(t.createdAt), index('idx_al_action').on(t.action)]
 );
 
-export const settings = sqliteTable('settings', {
-	key: text('key').primaryKey(),
+export const settings = mysqlTable('settings', {
+	key: varchar('key', { length: 150 }).primaryKey(),
 	value: text('value').notNull(),
 	updatedAt: updatedAt()
 });
 
-export const loginAttempts = sqliteTable(
+export const loginAttempts = mysqlTable(
 	'login_attempts',
 	{
 		id: id(),
-		identifier: text('identifier').notNull(),
+		identifier: varchar('identifier', { length: 255 }).notNull(),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_la_ident').on(t.identifier, t.createdAt)]
 );
 
 /** Hitungan rate limit (jendela geser) yang dibagi antar-proses/instance yang memakai database yang sama. */
-export const rateHits = sqliteTable(
+export const rateHits = mysqlTable(
 	'rate_hits',
 	{
 		id: id(),
-		key: text('key').notNull(),
-		at: integer('at').notNull() // epoch ms
+		key: varchar('key', { length: 150 }).notNull(),
+		at: bigint('at', { mode: 'number' }).notNull() // epoch ms (melebihi int 32-bit)
 	},
 	(t) => [index('idx_rate_key_at').on(t.key, t.at)]
 );
 
 /** Foto yang dilampirkan pembeli pada ulasan (maks. 3 per ulasan; dicek di aplikasi). */
-export const reviewImages = sqliteTable(
+export const reviewImages = mysqlTable(
 	'review_images',
 	{
 		id: id(),
-		reviewId: integer('review_id')
+		reviewId: int('review_id')
 			.notNull()
 			.references(() => reviews.id, { onDelete: 'cascade' }),
 		imageUrl: text('image_url').notNull(),
-		sortOrder: integer('sort_order').notNull().default(0),
+		sortOrder: int('sort_order').notNull().default(0),
 		createdAt: createdAt()
 	},
 	(t) => [index('idx_review_images_review').on(t.reviewId)]
 );
 
 /** Permintaan "kabari saya saat stok tersedia lagi" (size '' = produk tanpa ukuran / seluruh produk). */
-export const stockSubscriptions = sqliteTable(
+export const stockSubscriptions = mysqlTable(
 	'stock_subscriptions',
 	{
 		id: id(),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		productId: integer('product_id')
+		productId: int('product_id')
 			.notNull()
 			.references(() => products.id, { onDelete: 'cascade' }),
-		size: text('size').notNull().default(''),
-		notifiedAt: text('notified_at'), // null = masih menunggu
+		size: varchar('size', { length: 100 }).notNull().default(''),
+		notifiedAt: varchar('notified_at', { length: 24 }), // null = masih menunggu
 		createdAt: createdAt()
 	},
 	(t) => [
@@ -598,20 +629,20 @@ export const stockSubscriptions = sqliteTable(
  * milik pengguna melewati `thresholdAmount` (sekali saja, atau berulang dengan target makin tinggi bila `repeat`, lihat `milestoneTarget`). Nilai hadiah disalin ke voucher saat diterbitkan,
  * jadi mengubah aturan tidak mengubah voucher yang sudah dimiliki pelanggan.
  */
-export const voucherRules = sqliteTable(
+export const voucherRules = mysqlTable(
 	'voucher_rules',
 	{
 		id: id(),
 		name: text('name').notNull(),
-		kind: text('kind', { enum: ['welcome', 'milestone'] }).notNull(),
-		thresholdAmount: integer('threshold_amount'), // hanya milestone: total belanja (Rp) yang harus tercapai
-		repeat: integer('repeat', { mode: 'boolean' }).notNull().default(false),
-		type: text('type', { enum: ['percent', 'fixed'] }).notNull(),
-		value: integer('value').notNull(),
-		minSubtotal: integer('min_subtotal').notNull().default(0),
-		maxDiscount: integer('max_discount'),
-		validDays: integer('valid_days').notNull().default(30), // masa berlaku voucher sejak diterbitkan
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+		kind: varchar('kind', { length: 30, enum: ['welcome', 'milestone'] }).notNull(),
+		thresholdAmount: int('threshold_amount'), // hanya milestone: total belanja (Rp) yang harus tercapai
+		repeat: boolean('repeat').notNull().default(false),
+		type: varchar('type', { length: 30, enum: ['percent', 'fixed'] }).notNull(),
+		value: int('value').notNull(),
+		minSubtotal: int('min_subtotal').notNull().default(0),
+		maxDiscount: int('max_discount'),
+		validDays: int('valid_days').notNull().default(30), // masa berlaku voucher sejak diterbitkan
+		isActive: boolean('is_active').notNull().default(true),
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -619,35 +650,35 @@ export const voucherRules = sqliteTable(
 );
 
 /** Voucher/promo diskon. `usedCount` naik saat pesanan dibuat dan turun lagi bila pesanan dibatalkan. */
-export const vouchers = sqliteTable(
+export const vouchers = mysqlTable(
 	'vouchers',
 	{
 		id: id(),
-		code: text('code').notNull(), // huruf besar, mis. HEMAT10
+		code: varchar('code', { length: 64 }).notNull(), // huruf besar, mis. HEMAT10
 		description: text('description'),
-		type: text('type', { enum: ['percent', 'fixed'] }).notNull(),
-		value: integer('value').notNull(), // percent: 1–100 · fixed: Rp
-		minSubtotal: integer('min_subtotal').notNull().default(0),
-		maxDiscount: integer('max_discount'), // batas potongan untuk percent (null = tanpa batas)
-		startsAt: text('starts_at'),
-		endsAt: text('ends_at'),
-		usageLimit: integer('usage_limit'), // total pemakaian (null = tanpa batas)
-		usedCount: integer('used_count').notNull().default(0),
-		perUserLimit: integer('per_user_limit').notNull().default(1),
-		isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+		type: varchar('type', { length: 30, enum: ['percent', 'fixed'] }).notNull(),
+		value: int('value').notNull(), // percent: 1–100 · fixed: Rp
+		minSubtotal: int('min_subtotal').notNull().default(0),
+		maxDiscount: int('max_discount'), // batas potongan untuk percent (null = tanpa batas)
+		startsAt: varchar('starts_at', { length: 24 }),
+		endsAt: varchar('ends_at', { length: 24 }),
+		usageLimit: int('usage_limit'), // total pemakaian (null = tanpa batas)
+		usedCount: int('used_count').notNull().default(0),
+		perUserLimit: int('per_user_limit').notNull().default(1),
+		isActive: boolean('is_active').notNull().default(true),
 		// Tampil sebagai banner promo di beranda pelanggan (voucher privat/tertarget: biarkan mati)
-		showOnHome: integer('show_on_home', { mode: 'boolean' }).notNull().default(false),
+		showOnHome: boolean('show_on_home').notNull().default(false),
 		// kind: 'discount' = potongan harga barang · 'shipping' = potongan ongkos kirim (gratis ongkir bila 100%)
-		kind: text('kind', { enum: ['discount', 'shipping'] })
+		kind: varchar('kind', { length: 30, enum: ['discount', 'shipping'] })
 			.notNull()
 			.default('discount'),
 		// true = tersedia & dipilihkan otomatis di checkout tanpa mengetik kode; false = hanya lewat kode
-		autoApply: integer('auto_apply', { mode: 'boolean' }).notNull().default(false),
+		autoApply: boolean('auto_apply').notNull().default(false),
 		// Voucher pribadi: hanya `ownerUserId` yang boleh memakainya. Diterbitkan otomatis oleh `voucher_rules`;
 		// (rule, pemilik, tahap) unik sehingga satu pencapaian tidak pernah menerbitkan voucher dua kali.
-		ownerUserId: integer('owner_user_id').references(() => users.id, { onDelete: 'cascade' }),
-		ruleId: integer('rule_id').references(() => voucherRules.id, { onDelete: 'restrict' }),
-		milestone: integer('milestone'), // welcome = 0; milestone sekali = 1; berulang = hadiah ke-k (target ke-k = t·k(k+1)/2)
+		ownerUserId: int('owner_user_id').references(() => users.id, { onDelete: 'cascade' }),
+		ruleId: int('rule_id').references(() => voucherRules.id, { onDelete: 'restrict' }),
+		milestone: int('milestone'), // welcome = 0; milestone sekali = 1; berulang = hadiah ke-k (target ke-k = t·k(k+1)/2)
 		createdAt: createdAt(),
 		updatedAt: updatedAt()
 	},
@@ -659,17 +690,17 @@ export const vouchers = sqliteTable(
 );
 
 /** Satu baris per pesanan yang memakai voucher (dihapus bila pesanan dibatalkan agar kuota kembali). */
-export const voucherRedemptions = sqliteTable(
+export const voucherRedemptions = mysqlTable(
 	'voucher_redemptions',
 	{
 		id: id(),
-		voucherId: integer('voucher_id')
+		voucherId: int('voucher_id')
 			.notNull()
 			.references(() => vouchers.id, { onDelete: 'restrict' }),
-		userId: integer('user_id')
+		userId: int('user_id')
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
-		orderId: integer('order_id')
+		orderId: int('order_id')
 			.notNull()
 			.references(() => orders.id, { onDelete: 'cascade' }),
 		createdAt: createdAt()

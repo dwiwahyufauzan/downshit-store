@@ -13,6 +13,13 @@ import { idParam } from '#lib/server/sql';
 import { productUsageIn } from '#lib/server/product-usage';
 import { logActivity } from '#lib/server/activity';
 
+/** Produk ternyata masih komponen bundling aktif (terdeteksi di dalam transaksi). */
+class BundleUseError extends Error {
+	constructor(readonly names: string[]) {
+		super('Produk masih dipakai dalam bundling');
+	}
+}
+
 export type ProductEditFormErrors = {
 	name?: string[];
 	categoryId?: string[];
@@ -64,7 +71,7 @@ export const load = async ({ params, locals }) => {
 		categories: allCategories,
 		images,
 		// Ukuran + stok saat ini (kosong = produk tanpa ukuran)
-		sizes: getSizes(db, id),
+		sizes: await getSizes(db, id),
 		lowStock
 	};
 };
@@ -114,11 +121,11 @@ export const actions = {
 
 		const d = parsed.data;
 
-		const cat = db
+		const [cat] = await db
 			.select({ id: categories.id })
 			.from(categories)
 			.where(eq(categories.id, d.categoryId))
-			.get();
+			.limit(1);
 		if (!cat) {
 			const errors: ProductEditFormErrors = {
 				categoryId: ['Kategori tidak ditemukan. Pilih kategori yang tersedia.']
@@ -128,7 +135,7 @@ export const actions = {
 
 		// Mematikan isBundleable ditolak selama produk masih komponen bundling aktif (BR-16, TC-003-13)
 		if (!d.isBundleable && prod.isBundleable) {
-			const u = productUsageIn(db, id);
+			const u = await productUsageIn(db, id);
 			if (u.inActiveBundle) {
 				return fail(400, {
 					message: `Produk masih dipakai dalam bundling: ${u.activeBundleNames.join(', ')}. Lepaskan dulu dari bundling tersebut.`,
@@ -170,26 +177,42 @@ export const actions = {
 		}
 
 		try {
-			await transact((tx) => {
+			await transact(async (tx) => {
+				imagesToDeleteFiles.length = 0; // callback bisa diulang (deadlock): jangan menumpuk daftar file
+				// Kunci baris produk lebih dulu (urutan sama dengan stock.ts: produk → ukuran) sebelum mengubah galeri/ukuran
+				await tx
+					.select({ id: products.id })
+					.from(products)
+					.where(eq(products.id, id))
+					.limit(1)
+					.for('update');
+
+				// Cek ulang di bawah kunci produk: paket bundling yang baru memakai produk ini (membuat paket mengunci
+				// komponennya) tidak boleh terlewat oleh pemeriksaan awal di luar transaksi
+				if (!d.isBundleable && prod.isBundleable) {
+					const u = await productUsageIn(tx, id);
+					if (u.inActiveBundle) throw new BundleUseError(u.activeBundleNames);
+				}
+
 				// 1. Ambil data gambar yang ada saat ini
-				const currentImages = tx
+				const currentImages = await tx
 					.select()
 					.from(productImages)
 					.where(eq(productImages.productId, id))
-					.orderBy(asc(productImages.sortOrder), asc(productImages.id))
-					.all();
+					.orderBy(asc(productImages.sortOrder), asc(productImages.id));
 
 				// Jika produk lama punya imageUrl tapi belum ada baris di productImages, buatkan barisnya
 				if (currentImages.length === 0 && prod.imageUrl && !removeLegacy) {
-					const [newRow] = tx
-						.insert(productImages)
-						.values({
-							productId: id,
-							imageUrl: prod.imageUrl,
-							sortOrder: 0
-						})
-						.returning()
-						.all();
+					await tx.insert(productImages).values({
+						productId: id,
+						imageUrl: prod.imageUrl,
+						sortOrder: 0
+					});
+					const [newRow] = await tx
+						.select()
+						.from(productImages)
+						.where(eq(productImages.productId, id))
+						.limit(1);
 					if (newRow) currentImages.push(newRow);
 				}
 
@@ -200,9 +223,9 @@ export const actions = {
 							imagesToDeleteFiles.push(row.imageUrl);
 						}
 					}
-					tx.delete(productImages)
-						.where(and(eq(productImages.productId, id), inArray(productImages.id, deleteImageIds)))
-						.run();
+					await tx
+						.delete(productImages)
+						.where(and(eq(productImages.productId, id), inArray(productImages.id, deleteImageIds)));
 				}
 
 				if (removeLegacy && prod.imageUrl) {
@@ -212,22 +235,19 @@ export const actions = {
 				// 3. Masukkan gambar baru
 				let sortIndex = currentImages.length;
 				for (const url of uploadedUrls) {
-					tx.insert(productImages)
-						.values({
-							productId: id,
-							imageUrl: url,
-							sortOrder: sortIndex++
-						})
-						.run();
+					await tx.insert(productImages).values({
+						productId: id,
+						imageUrl: url,
+						sortOrder: sortIndex++
+					});
 				}
 
 				// 4. Tentukan foto utama (products.imageUrl)
-				const remainingImages = tx
+				const remainingImages = await tx
 					.select()
 					.from(productImages)
 					.where(eq(productImages.productId, id))
-					.orderBy(asc(productImages.sortOrder), asc(productImages.id))
-					.all();
+					.orderBy(asc(productImages.sortOrder), asc(productImages.id));
 
 				let finalPrimaryUrl: string | null = null;
 				if (remainingImages.length > 0) {
@@ -236,7 +256,8 @@ export const actions = {
 				}
 
 				// Stok sengaja TIDAK diubah di sini (BR-19); slug tetap agar URL stabil
-				tx.update(products)
+				await tx
+					.update(products)
 					.set({
 						name: d.name,
 						categoryId: d.categoryId,
@@ -248,12 +269,11 @@ export const actions = {
 						voucherEligible: d.voucherEligible,
 						isActive: d.isActive
 					})
-					.where(eq(products.id, id))
-					.run();
+					.where(eq(products.id, id));
 
 				// Ukuran diubah di transaksi yang sama: gagal di sini = seluruh perubahan produk di-rollback
-				const sz = applySizeEdit(tx, id, admin.id, sizeAdd.data, sizeRemove);
-				logActivity(
+				const sz = await applySizeEdit(tx, id, admin.id, sizeAdd.data, sizeRemove);
+				await logActivity(
 					admin.id,
 					'product.update',
 					'product',
@@ -265,6 +285,12 @@ export const actions = {
 		} catch (e) {
 			for (const u of uploadedUrls) await deleteImage(u); // update gagal → gambar baru jangan jadi file yatim
 			if (e instanceof SizeRuleError) return fail(400, { message: e.message, values });
+			if (e instanceof BundleUseError) {
+				return fail(400, {
+					message: `Produk masih dipakai dalam bundling: ${e.names.join(', ')}. Lepaskan dulu dari bundling tersebut.`,
+					values
+				});
+			}
 			throw e;
 		}
 

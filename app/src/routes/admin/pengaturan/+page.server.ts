@@ -53,9 +53,16 @@ export const actions = {
 		const d = parsed.data;
 
 		// Semua kunci disimpan atomik (semua atau tidak sama sekali) + dicatat di log
-		await transact((tx) => {
-			setSettings(tx, d);
-			logActivity(admin.id, 'settings.update', 'settings', null, 'Pengaturan toko diubah', tx);
+		await transact(async (tx) => {
+			await setSettings(tx, d);
+			await logActivity(
+				admin.id,
+				'settings.update',
+				'settings',
+				null,
+				'Pengaturan toko diubah',
+				tx
+			);
 		});
 
 		// Perubahan ongkir tidak mengubah pesanan lama (snapshot orders.shipping_cost)

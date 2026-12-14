@@ -64,7 +64,7 @@ export async function getStockOverview(opts: { q?: string; lowOnly?: boolean } =
 
 	const q = opts.q?.trim().toLowerCase();
 	// Rincian per ukuran (produk tanpa ukuran → daftar kosong)
-	const sizesOf = getSizesFor(
+	const sizesOf = await getSizesFor(
 		db,
 		all.map((r) => r.id)
 	);

@@ -26,40 +26,40 @@ export type ProductUsage = {
 
 /**
  * Pemakaian produk (plan/06 §3.6): memeriksa keenam tabel yang punya FK RESTRICT/jejak ke produk.
- * SINKRON agar bisa dipanggil di dalam `transact()` (pemeriksaan + hapus satu transaksi, tanpa celah balapan).
+ * Boleh dipanggil di dalam `transact()` (pemeriksaan + hapus satu transaksi; pemanggil yang menghapus produk
+ * mengunci baris produk lebih dulu agar tak ada celah balapan).
  */
-export function productUsageIn(ex: Exec, productId: number): ProductUsage {
-	const has = (q: { get: () => unknown }) => q.get() !== undefined;
+export async function productUsageIn(ex: Exec, productId: number): Promise<ProductUsage> {
+	const has = async (q: PromiseLike<unknown[]>) => (await q).length > 0;
 
-	const activeBundles = ex
+	const activeBundles = await ex
 		.select({ name: bundles.name })
 		.from(bundleItems)
 		.innerJoin(bundles, eq(bundles.id, bundleItems.bundleId))
-		.where(and(eq(bundleItems.productId, productId), isNull(bundles.deletedAt)))
-		.all();
+		.where(and(eq(bundleItems.productId, productId), isNull(bundles.deletedAt)));
 
-	const anyBundle = has(
+	const anyBundle = await has(
 		ex
 			.select({ id: bundleItems.id })
 			.from(bundleItems)
 			.where(eq(bundleItems.productId, productId))
 			.limit(1)
 	);
-	const ordered = has(
+	const ordered = await has(
 		ex
 			.select({ id: orderItems.id })
 			.from(orderItems)
 			.where(eq(orderItems.productId, productId))
 			.limit(1)
 	);
-	const asComponent = has(
+	const asComponent = await has(
 		ex
 			.select({ id: orderItemComponents.id })
 			.from(orderItemComponents)
 			.where(eq(orderItemComponents.productId, productId))
 			.limit(1)
 	);
-	const purchased = has(
+	const purchased = await has(
 		ex
 			.select({ id: purchaseItems.id })
 			.from(purchaseItems)
@@ -68,7 +68,7 @@ export function productUsageIn(ex: Exec, productId: number): ProductUsage {
 	);
 	// Mutasi "Stok awal" (dibuat otomatis saat produk ditambah) bukan riwayat nyata: ikut dihapus bila produk
 	// belum pernah dipakai apa pun, sehingga TC-003-08 (hapus permanen) tetap mungkin untuk produk ber-stok awal.
-	const moved = has(
+	const moved = await has(
 		ex
 			.select({ id: stockMovements.id })
 			.from(stockMovements)

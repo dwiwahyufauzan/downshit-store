@@ -6,10 +6,10 @@
  * dengan Midtrans asli. Tidak ada uang atau jaringan yang terlibat.
  */
 import { randomBytes, randomInt } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { MIDTRANS_IS_PRODUCTION, MIDTRANS_SERVER_KEY, PAYMENT_SIMULATOR } from '$app/env/private';
 import { NOW_ISO, paymentSimulations } from './db/schema';
-import { db } from './db';
+import { db, transact, type Tx } from './db';
 import { PAYMENT_METHODS, type GatewayMethod } from '#lib/constants';
 import type { MidtransStatus, SnapInput } from './midtrans';
 
@@ -28,24 +28,24 @@ export const isSimulator = () =>
 export type SimRow = typeof paymentSimulations.$inferSelect;
 export type SimOutcome = 'settlement' | 'deny' | 'expire';
 
-const byOrder = (gid: string) =>
-	db.select().from(paymentSimulations).where(eq(paymentSimulations.gatewayOrderId, gid)).get();
+const byOrder = async (gid: string) =>
+	(await db.select().from(paymentSimulations).where(eq(paymentSimulations.gatewayOrderId, gid)))[0];
 
-export const getSimByToken = (token: string) =>
-	db.select().from(paymentSimulations).where(eq(paymentSimulations.token, token)).get();
+export const getSimByToken = async (token: string) =>
+	(await db.select().from(paymentSimulations).where(eq(paymentSimulations.token, token)))[0];
 
 /** Mirip Snap: membuat transaksi dan mengembalikan halaman bayar (di aplikasi ini sendiri). */
-export function createSimTransaction(i: SnapInput): { token: string; redirectUrl: string } {
+export async function createSimTransaction(
+	i: SnapInput
+): Promise<{ token: string; redirectUrl: string }> {
 	const token = randomBytes(18).toString('base64url');
-	db.insert(paymentSimulations)
-		.values({
-			gatewayOrderId: i.gatewayOrderId,
-			token,
-			amount: i.amount,
-			method: i.method,
-			expiresAt: new Date(Date.now() + Math.max(1, i.expiryMinutes) * 60_000).toISOString()
-		})
-		.run();
+	await db.insert(paymentSimulations).values({
+		gatewayOrderId: i.gatewayOrderId,
+		token,
+		amount: i.amount,
+		method: i.method,
+		expiresAt: new Date(Date.now() + Math.max(1, i.expiryMinutes) * 60_000).toISOString()
+	});
 	return { token, redirectUrl: `/simulasi-bayar/${token}` };
 }
 
@@ -72,52 +72,79 @@ export const simChannels = (r: Pick<SimRow, 'method'>): string[] => [
 	...PAYMENT_METHODS[r.method as GatewayMethod].channels
 ];
 
-const expireIfDue = (r: SimRow): SimRow => {
+/** Kedaluwarsa dicatat lewat UPDATE kondisional (hanya dari `pending`), jadi aman bila dua permintaan serentak. */
+const expireIfDue = async (r: SimRow, exec: typeof db | Tx = db): Promise<SimRow> => {
 	if (r.status === 'pending' && new Date(r.expiresAt).getTime() <= Date.now()) {
-		db.update(paymentSimulations)
+		await exec
+			.update(paymentSimulations)
 			.set({ status: 'expire' })
-			.where(eq(paymentSimulations.id, r.id))
-			.run();
+			.where(and(eq(paymentSimulations.id, r.id), eq(paymentSimulations.status, 'pending')));
 		return { ...r, status: 'expire' };
 	}
 	return r;
 };
 
+/** Baris simulasi dikunci (`for update`) agar pilih saluran / hasil / batal serentak tidak saling menimpa. */
+const lockByToken = async (tx: Tx, token: string) =>
+	(
+		await tx
+			.select()
+			.from(paymentSimulations)
+			.where(eq(paymentSimulations.token, token))
+			.limit(1)
+			.for('update')
+	)[0];
+
 /** Pelanggan memilih saluran di halaman bayar → transaksi menjadi `pending` dengan kode bayar. */
-export function simChooseChannel(token: string, channel: string): SimRow | 'invalid' {
-	const r = getSimByToken(token);
-	if (!r) return 'invalid';
-	const cur = expireIfDue(r);
-	if (cur.status !== 'pending' || !simChannels(cur).includes(channel)) return 'invalid';
-	db.update(paymentSimulations)
-		.set({ channel, paymentCode: makeCode(channel), updatedAt: NOW_ISO })
-		.where(eq(paymentSimulations.id, cur.id))
-		.run();
-	return getSimByToken(token)!;
+export async function simChooseChannel(
+	token: string,
+	channel: string
+): Promise<SimRow | 'invalid'> {
+	return transact(async (tx) => {
+		// kunci baris: status dibaca lalu diputuskan, tak boleh berubah di tengah jalan
+		const r = await lockByToken(tx, token);
+		if (!r) return 'invalid';
+		const cur = await expireIfDue(r, tx);
+		if (cur.status !== 'pending' || !simChannels(cur).includes(channel)) return 'invalid';
+		await tx
+			.update(paymentSimulations)
+			.set({ channel, paymentCode: makeCode(channel), updatedAt: NOW_ISO })
+			.where(eq(paymentSimulations.id, cur.id));
+		return (await lockByToken(tx, token))!;
+	});
 }
 
 /** Tombol simulasi: lunas / gagal / kedaluwarsa. Hanya dari `pending` dan setelah saluran dipilih. */
-export function simSetOutcome(token: string, outcome: SimOutcome): SimRow | 'invalid' {
-	const r = getSimByToken(token);
-	if (!r) return 'invalid';
-	const cur = expireIfDue(r);
-	if (cur.status !== 'pending' || !cur.channel) return 'invalid';
-	db.update(paymentSimulations)
-		.set({ status: outcome, updatedAt: NOW_ISO })
-		.where(eq(paymentSimulations.id, cur.id))
-		.run();
-	return getSimByToken(token)!;
+export async function simSetOutcome(
+	token: string,
+	outcome: SimOutcome
+): Promise<SimRow | 'invalid'> {
+	return transact(async (tx) => {
+		// kunci baris: dua klik serentak tak boleh sama-sama lolos dari `pending`
+		const r = await lockByToken(tx, token);
+		if (!r) return 'invalid';
+		const cur = await expireIfDue(r, tx);
+		if (cur.status !== 'pending' || !cur.channel) return 'invalid';
+		await tx
+			.update(paymentSimulations)
+			.set({ status: outcome, updatedAt: NOW_ISO })
+			.where(eq(paymentSimulations.id, cur.id));
+		return (await lockByToken(tx, token))!;
+	});
 }
 
 /** Setara POST /v2/{id}/cancel: transaksi yang belum dibayar dibatalkan. */
-export function simCancel(gatewayOrderId: string): void {
-	const r = byOrder(gatewayOrderId);
-	if (r?.status === 'pending') {
-		db.update(paymentSimulations)
-			.set({ status: 'cancel', updatedAt: NOW_ISO })
-			.where(eq(paymentSimulations.id, r.id))
-			.run();
-	}
+export async function simCancel(gatewayOrderId: string): Promise<void> {
+	// UPDATE kondisional atomik: hanya dari `pending`, tanpa baca-lalu-tulis
+	await db
+		.update(paymentSimulations)
+		.set({ status: 'cancel', updatedAt: NOW_ISO })
+		.where(
+			and(
+				eq(paymentSimulations.gatewayOrderId, gatewayOrderId),
+				eq(paymentSimulations.status, 'pending')
+			)
+		);
 }
 
 /* ---------- Status API tiruan ---------- */
@@ -134,10 +161,10 @@ const wib = (iso: string) =>
 	new Date(new Date(iso).getTime() + 7 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
 
 /** Setara GET /v2/{id}/status. `null` = belum ada transaksi (saluran belum dipilih), seperti Midtrans asli. */
-export function getSimStatus(gatewayOrderId: string): MidtransStatus | null {
-	const found = byOrder(gatewayOrderId);
+export async function getSimStatus(gatewayOrderId: string): Promise<MidtransStatus | null> {
+	const found = await byOrder(gatewayOrderId);
 	if (!found) return null;
-	const r = expireIfDue(found);
+	const r = await expireIfDue(found);
 	if (!r.channel) return null;
 
 	const base: MidtransStatus = {
