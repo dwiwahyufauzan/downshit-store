@@ -151,6 +151,18 @@ export const productPromos = mysqlTable(
 );
 
 /**
+ * Jumlah terjual per produk (agregat pesanan terbayar), disegarkan berkala oleh `refreshProductSales`
+ * (recommendations.ts). Halaman publik membaca tabel kecil ini, bukan menghitung ulang seluruh `order_items`
+ * di setiap permintaan (biayanya tumbuh sebanding jumlah pesanan). Produk tanpa penjualan tidak punya baris.
+ */
+export const productSales = mysqlTable('product_sales', {
+	productId: int('product_id')
+		.primaryKey()
+		.references(() => products.id, { onDelete: 'cascade' }),
+	sold: int('sold').notNull().default(0)
+});
+
+/**
  * Galeri foto produk (satu produk bisa memiliki banyak foto).
  * `products.imageUrl` tetap disimpan sebagai foto utama (thumbnail katalog & kompatibilitas).
  */

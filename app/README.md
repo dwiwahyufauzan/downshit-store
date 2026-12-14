@@ -245,26 +245,26 @@ downshit-store/
 
 **Katalog dan stok**
 
-| Berkas               | Fungsi                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------- |
-| `catalog.ts`         | Kueri katalog publik: daftar + filter, detail produk & paket                                |
-| `admin-lists.ts`     | Kueri daftar admin (produk & pesanan): filter, urutan, paginasi                             |
-| `recommendations.ts` | Terlaris, rating tertinggi, statistik produk                                                |
-| `sizes.ts`           | Baca ukuran produk, total stok dari ukuran                                                  |
-| `product-sizes.ts`   | Aturan menambah/mengubah ukuran saat produk dibuat/diedit                                   |
-| `product-usage.ts`   | Apakah produk sudah dipakai (pesanan/bundling) — menentukan boleh dihapus atau tidak        |
-| `bundle-validate.ts` | Validasi komponen paket bundling                                                            |
-| `stock.ts`           | Semua mutasi stok produk & bundling (dengan catatan `stock_movements` dan penguncian baris) |
-| `stock-overview.ts`  | Ringkasan stok untuk halaman stok                                                           |
-| `stock-low.ts`       | Deteksi stok menipis                                                                        |
-| `stock-alerts.ts`    | Langganan "kabari saya saat stok kembali" + pengiriman email                                |
-| `purchase.ts`        | Pembelian dari pemasok: catat, terima (stok naik), batalkan                                 |
-| `promos.ts`          | Promo produk (harga coret) dengan periode aktif                                             |
-| `wishlist.ts`        | Favorit pelanggan                                                                           |
-| `reviews.ts`         | Ulasan & foto ulasan, ringkasan rating                                                      |
-| `image-refs.ts`      | Mengecek apakah sebuah gambar masih dipakai sebelum dihapus dari disk                       |
-| `upload.ts`          | Simpan gambar: WebP + thumbnail, EXIF dibuang                                               |
-| `slug.ts`            | Slug unik untuk produk/paket                                                                |
+| Berkas               | Fungsi                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.ts`         | Kueri katalog publik: daftar + filter, detail produk & paket                                                                                                                                                   |
+| `admin-lists.ts`     | Kueri daftar admin (produk & pesanan): filter, urutan, paginasi                                                                                                                                                |
+| `recommendations.ts` | Terlaris, rating tertinggi, statistik produk. Angka "terjual" dibaca dari tabel `product_sales` (disegarkan ≤ `SALES_CACHE_SECONDS`, bawaan 30 dtk) agar halaman publik tidak menghitung ulang seluruh pesanan |
+| `sizes.ts`           | Baca ukuran produk, total stok dari ukuran                                                                                                                                                                     |
+| `product-sizes.ts`   | Aturan menambah/mengubah ukuran saat produk dibuat/diedit                                                                                                                                                      |
+| `product-usage.ts`   | Apakah produk sudah dipakai (pesanan/bundling) — menentukan boleh dihapus atau tidak                                                                                                                           |
+| `bundle-validate.ts` | Validasi komponen paket bundling                                                                                                                                                                               |
+| `stock.ts`           | Semua mutasi stok produk & bundling (dengan catatan `stock_movements` dan penguncian baris)                                                                                                                    |
+| `stock-overview.ts`  | Ringkasan stok untuk halaman stok                                                                                                                                                                              |
+| `stock-low.ts`       | Deteksi stok menipis                                                                                                                                                                                           |
+| `stock-alerts.ts`    | Langganan "kabari saya saat stok kembali" + pengiriman email                                                                                                                                                   |
+| `purchase.ts`        | Pembelian dari pemasok: catat, terima (stok naik), batalkan                                                                                                                                                    |
+| `promos.ts`          | Promo produk (harga coret) dengan periode aktif                                                                                                                                                                |
+| `wishlist.ts`        | Favorit pelanggan                                                                                                                                                                                              |
+| `reviews.ts`         | Ulasan & foto ulasan, ringkasan rating                                                                                                                                                                         |
+| `image-refs.ts`      | Mengecek apakah sebuah gambar masih dipakai sebelum dihapus dari disk                                                                                                                                          |
+| `upload.ts`          | Simpan gambar: WebP + thumbnail, EXIF dibuang                                                                                                                                                                  |
+| `slug.ts`            | Slug unik untuk produk/paket                                                                                                                                                                                   |
 
 **Keranjang, pesanan, dan pembayaran**
 
@@ -385,11 +385,12 @@ voucher otomatis, voucher pribadi) dan `tests/helpers.ts`.
 
 ### `drizzle/` — migrasi database
 
-| Berkas                    | Fungsi                                                                                       |
-| ------------------------- | -------------------------------------------------------------------------------------------- |
-| `0000_baseline.sql`       | Migrasi dasar MySQL (seluruh skema). Migrasi baru dibuat `npm run db:generate` dan di-commit |
-| `meta/_journal.json`      | Daftar migrasi yang dikenal `drizzle-kit`                                                    |
-| `meta/0000_snapshot.json` | Cuplikan skema untuk membandingkan perubahan berikutnya                                      |
+| Berkas                   | Fungsi                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------- |
+| `0000_baseline.sql`      | Migrasi dasar MySQL (seluruh skema). Migrasi baru dibuat `npm run db:generate` dan di-commit |
+| `0001_product_sales.sql` | Tabel `product_sales`: cache jumlah terjual per produk (lihat `recommendations.ts`)          |
+| `meta/_journal.json`     | Daftar migrasi yang dikenal `drizzle-kit`                                                    |
+| `meta/*_snapshot.json`   | Cuplikan skema per migrasi untuk membandingkan perubahan berikutnya                          |
 
 ### `scripts/` — skrip CLI (dijalankan dengan `tsx`)
 
@@ -405,7 +406,6 @@ voucher otomatis, voucher pribadi) dan `tests/helpers.ts`.
 | `reset-password.ts`  | `npm run db:reset-password` | Reset password satu akun dari terminal                                                                                                 |
 | `build-wilayah.ts`   | —                           | Membuat ulang `data/wilayah.json` dari paket `idn-area-data`                                                                           |
 | `sqlite-to-mysql.ts` | `npm run db:copy-sqlite`    | Menyalin SELURUH data dari SQLite lama ke MySQL dan memverifikasinya                                                                   |
-| `fix-timestamps.sql` | —                           | Skrip SQLite satu kali dari masa lalu (tidak dipakai lagi setelah migrasi MySQL)                                                       |
 
 ### `deploy/` — produksi
 

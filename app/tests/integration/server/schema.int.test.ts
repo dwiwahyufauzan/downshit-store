@@ -4,7 +4,7 @@
  *    skema hasil `drizzle-kit push` dari schema.ts: tabel, kolom, tipe, default, kolasi, indeks, FK.
  *  - migrasi di database kosong (default server: utf8mb4_0900_ai_ci) memaksa kolasi aplikasi (as_cs) & aman diulang.
  *  - database yang dibuat lewat `push` (tanpa tabel pencatat migrasi) ditolak dengan galat jelas, tabelnya utuh.
- *  - 32 tabel aplikasi, FK konsisten.
+ *  - 33 tabel aplikasi, FK konsisten.
  * Tidak memakai modul db aplikasi; memakai template hasil migrasi dari tests/setup/global-setup.ts dan database
  * sementara (`downshit_t_<pid>_sch_*`) buatan berkas ini, yang dihapus lagi di akhir.
  */
@@ -38,6 +38,7 @@ const APP_TABLES = [
 	'payments',
 	'product_images',
 	'product_promos',
+	'product_sales',
 	'product_sizes',
 	'products',
 	'purchase_items',
@@ -157,7 +158,7 @@ describe('skema database (NF-03)', () => {
 		expect(owner, 'tests/setup/global-setup.ts harus menyetel TEST_DB_OWNER').toBeTruthy();
 	});
 
-	it('berisi tepat 32 tabel aplikasi, semuanya InnoDB berkolasi aplikasi', async () => {
+	it('berisi tepat 33 tabel aplikasi, semuanya InnoDB berkolasi aplikasi', async () => {
 		const { tables, detail } = await describeDb(template!);
 		expect(tables).toEqual(APP_TABLES);
 		for (const t of detail.tables) {

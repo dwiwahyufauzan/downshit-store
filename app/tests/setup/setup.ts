@@ -1,5 +1,8 @@
 import { vi } from 'vitest';
 
+// Angka "terjual" (product_sales) disegarkan di setiap pembacaan agar tes deterministik; cache-nya diuji khusus.
+process.env.SALES_CACHE_SECONDS ??= '0';
+
 // Tes integrasi WAJIB memakai DB sementara. `.env` berisi DATABASE_URL asli, jadi modul env
 // di-mock agar tidak pernah menyentuh database `downshit` (lihat tests/setup/global-setup.ts).
 vi.mock('$app/env/private', () => ({
