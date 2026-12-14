@@ -42,8 +42,12 @@
 	}
 	const qr = $derived(showQr ? fakeQr(tx.token) : []);
 
-	function copy(text: string) {
-		navigator.clipboard?.writeText(text);
+	async function copy(text: string) {
+		try {
+			await navigator.clipboard?.writeText(text);
+		} catch {
+			return; // izin clipboard ditolak: jangan tampilkan "tersalin"
+		}
 		copied = true;
 		setTimeout(() => (copied = false), 2000);
 	}

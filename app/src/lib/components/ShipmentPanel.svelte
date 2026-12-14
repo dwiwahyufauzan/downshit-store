@@ -12,9 +12,13 @@
 	const trackUrl = $derived(trackingPageFor(shipment?.courier));
 	let copied = $state(false);
 
-	function copyResi() {
+	async function copyResi() {
 		if (!navigator.clipboard || !shipment?.trackingNumber) return;
-		navigator.clipboard.writeText(shipment.trackingNumber);
+		try {
+			await navigator.clipboard.writeText(shipment.trackingNumber);
+		} catch {
+			return; // izin clipboard ditolak: jangan tampilkan "tersalin"
+		}
 		copied = true;
 		setTimeout(() => (copied = false), 2000);
 	}

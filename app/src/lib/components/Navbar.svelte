@@ -74,7 +74,7 @@
 		const term = q.trim();
 		searchOpen = false;
 		menuOpen = false;
-		goto(term ? `/produk?q=${encodeURIComponent(term)}` : '/produk');
+		void goto(term ? `/produk?q=${encodeURIComponent(term)}` : '/produk');
 	}
 
 	const accountItem =
