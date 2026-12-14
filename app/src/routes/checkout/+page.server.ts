@@ -66,9 +66,9 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		cartSubtotal: cart.subtotal,
 		shippingCost: shippingApiEnabled(settings) ? 0 : shippingCost
 	};
-	const initialPlan = planVouchers(db, locals.user.id, voucherCtx);
+	const initialPlan = await planVouchers(db, locals.user.id, voucherCtx);
 	const initialChoices = {
-		...listVoucherOptions(db, locals.user.id, voucherCtx),
+		...(await listVoucherOptions(db, locals.user.id, voucherCtx)),
 		best: {
 			items: initialPlan.items?.voucher.code ?? null,
 			shipping: initialPlan.shipping?.voucher.code ?? null
@@ -104,7 +104,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		subtotal,
 		voucherSubtotal,
 		// ada voucher selamat datang yang belum diklaim: pelanggan diingatkan sebelum membayar
-		hasClaimableVoucher: claimableWelcomeRules(db, locals.user.id).length > 0,
+		hasClaimableVoucher: (await claimableWelcomeRules(db, locals.user.id)).length > 0,
 		// voucher yang tersedia untuk dropdown (ongkir flat bila tarif kurir belum dipilih; klien memuat ulang saat ongkir berubah)
 		voucherChoices: initialChoices
 	};

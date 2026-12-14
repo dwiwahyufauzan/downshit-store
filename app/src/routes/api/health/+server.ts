@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '#lib/server/db';
 import { settings } from '#lib/server/db/schema';
 import { log } from '#lib/server/logger';
@@ -20,12 +20,12 @@ const startedAt = Date.now();
 export const GET: RequestHandler = async () => {
 	const headers = { 'cache-control': 'no-store' };
 	try {
-		db.$client.prepare('select 1').get();
-		const row = db
+		await db.execute(sql`select 1`);
+		const [row] = await db
 			.select({ value: settings.value })
 			.from(settings)
 			.where(eq(settings.key, 'maintenance_last_run'))
-			.get();
+			.limit(1);
 		const last = row ? Date.parse(row.value) : NaN;
 		const age = Number.isFinite(last) ? Date.now() - last : null;
 		// belum pernah ada catatan (instal baru) tidak dianggap macet

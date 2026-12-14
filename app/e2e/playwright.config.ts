@@ -3,7 +3,7 @@ import { PORT } from './env';
 
 /**
  * Alur utama toko (daftar → belanja → checkout → bayar → kirim → selesai) di peramban sungguhan melawan
- * build produksi + database SQLite sementara. Server dijalankan global-setup.ts (bukan `webServer`) supaya
+ * build produksi + database MySQL sementara (`downshit_e2e_<pid>`, dihapus di teardown). Server dijalankan global-setup.ts (bukan `webServer`) supaya
  * lognya bisa dibaca tes (tautan reset password dicetak MAIL_PROVIDER=log).
  *
  * Peramban: bawaan Chromium unduhan Playwright (`npm run install:browser`); lokal tanpa unduhan bisa

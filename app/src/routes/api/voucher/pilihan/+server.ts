@@ -30,7 +30,7 @@ const MAX_SHIP = 10_000_000;
  */
 export const GET: RequestHandler = async ({ locals, url }) => {
 	const user = requireRole(locals, 'konsumen');
-	if (rateLimit(`voucher-pilihan|${user.id}`, 90, 60_000))
+	if (await rateLimit(`voucher-pilihan|${user.id}`, 90, 60_000))
 		throw error(429, 'Terlalu banyak permintaan');
 
 	const shipRaw = Number.parseInt(url.searchParams.get('ship') ?? '0', 10);
@@ -48,7 +48,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		cartSubtotal: cart.subtotal,
 		shippingCost: ship
 	};
-	const lists = listVoucherOptions(db, user.id, ctx);
+	const lists = await listVoucherOptions(db, user.id, ctx);
 
 	// tambahkan voucher EVENT bukan-otomatis (diketik / dipilih sebelumnya) bila sah atau hanya kurang syarat
 	const add = (opt: VoucherOption) => {
@@ -58,18 +58,18 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 			list.sort(compareOptions);
 		}
 	};
-	const lookup = (c: string) => {
-		const v = db.select().from(vouchers).where(eq(vouchers.code, c)).get();
-		return v ? { v, r: evaluateVoucher(db, v, user.id, ctx) } : null;
+	const lookup = async (c: string) => {
+		const [v] = await db.select().from(vouchers).where(eq(vouchers.code, c)).limit(1);
+		return v ? { v, r: await evaluateVoucher(db, v, user.id, ctx) } : null;
 	};
-	const keepable = (r: ReturnType<typeof evaluateVoucher>) =>
+	const keepable = (r: Awaited<ReturnType<typeof evaluateVoucher>>) =>
 		r.ok || ['min', 'not_eligible', 'no_shipping'].includes(r.code);
 
 	// Voucher PRIBADI tidak pernah masuk dropdown; hanya dikembalikan terpisah (`personal`) bila kodenya diketik/dipilih
 	let personal: VoucherOption | null = null;
 	let manual: { ok: true; option: VoucherOption } | { ok: false; message: string } | undefined;
 	if (code) {
-		const hit = lookup(code);
+		const hit = await lookup(code);
 		if (!hit) manual = { ok: false, message: 'Kode voucher tidak valid atau sudah tidak berlaku.' };
 		else if (!hit.r.ok) manual = { ok: false, message: hit.r.message };
 		else {
@@ -80,7 +80,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 		}
 	}
 	for (const c of keep) {
-		const hit = lookup(c);
+		const hit = await lookup(c);
 		if (!hit || !keepable(hit.r)) continue;
 		const option = voucherToOption(hit.v, hit.r);
 		if (option.personal) {
@@ -89,7 +89,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 	}
 
 	// pilihan otomatis = voucher EVENT terbaik per kelompok (voucher pribadi tidak pernah dipilihkan otomatis)
-	const plan = planVouchers(db, user.id, ctx);
+	const plan = await planVouchers(db, user.id, ctx);
 	return json(
 		{
 			items: lists.items,

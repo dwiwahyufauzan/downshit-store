@@ -100,8 +100,9 @@ export async function startOnlinePayment(
 	}
 
 	// 1) Validasi + cadangkan baris pembayaran (atomik). Panggilan jaringan sengaja di luar transaksi.
-	const prep = await transact((tx): Prepared => {
-		const o = tx.select().from(orders).where(eq(orders.code, code)).get();
+	const prep = await transact(async (tx): Promise<Prepared> => {
+		// kunci baris pesanan: klik ganda / dua tab dilayani satu per satu, jadi cek "sedang disiapkan" di bawah andal
+		const [o] = await tx.select().from(orders).where(eq(orders.code, code)).limit(1).for('update');
 		if (!o || o.userId !== userId) throw new OrderError('Pesanan tidak ditemukan', 'not_found');
 		if (o.status !== 'menunggu_pembayaran') {
 			throw new OrderError('Pesanan tidak dalam status menunggu pembayaran');
@@ -111,7 +112,13 @@ export async function startOnlinePayment(
 			throw new OrderError('Batas waktu pembayaran pesanan ini sudah (hampir) habis');
 		}
 
-		const rows = tx.select().from(payments).where(eq(payments.orderId, o.id)).all();
+		// percobaan bayar pesanan ini dikunci (urut id) karena akan dibaca lalu ditimpa
+		const rows = await tx
+			.select()
+			.from(payments)
+			.where(eq(payments.orderId, o.id))
+			.orderBy(payments.id)
+			.for('update');
 		const pending = rows.filter((p) => p.gatewayOrderId && p.status === 'menunggu');
 
 		// Halaman bayar yang masih berlaku untuk metode yang sama dipakai ulang (tidak membuat transaksi baru)
@@ -131,22 +138,20 @@ export async function startOnlinePayment(
 
 		const replaced: string[] = [];
 		for (const p of pending) {
-			tx.update(payments)
+			await tx
+				.update(payments)
 				.set({ status: 'ditolak', note: PAYMENT_NOTE_GATEWAY_REPLACED })
-				.where(eq(payments.id, p.id))
-				.run();
+				.where(eq(payments.id, p.id));
 			if (p.gatewayOrderId) replaced.push(p.gatewayOrderId);
 		}
 
 		const n = rows.filter((p) => p.gatewayOrderId).length + 1;
 		const gatewayOrderId = `${o.code}-${n}`;
-		const pay = tx
+		const [pay] = await tx
 			.insert(payments)
-			.values({ orderId: o.id, method, amount: o.total, status: 'menunggu', gatewayOrderId })
-			.returning()
-			.get();
+			.values({ orderId: o.id, method, amount: o.total, status: 'menunggu', gatewayOrderId });
 
-		const lines = tx.select().from(orderItems).where(eq(orderItems.orderId, o.id)).all();
+		const lines = await tx.select().from(orderItems).where(eq(orderItems.orderId, o.id));
 		const items = lines.map((l) => ({
 			name: l.itemName + (l.itemType === 'product' && l.size ? ` (${l.size})` : ''),
 			price: l.unitPrice,
@@ -159,10 +164,10 @@ export async function startOnlinePayment(
 		// Midtrans menolak transaksi bila jumlah item_details ≠ gross_amount: potongan voucher ikut dikirim (harga negatif)
 		if (o.discount > 0) items.push({ name: 'Diskon voucher', price: -o.discount, quantity: 1 });
 
-		const u = tx.select().from(users).where(eq(users.id, userId)).get();
+		const [u] = await tx.select().from(users).where(eq(users.id, userId)).limit(1);
 		return {
 			kind: 'new',
-			paymentId: pay.id,
+			paymentId: pay.insertId,
 			gatewayOrderId,
 			orderId: o.id,
 			orderCode: o.code,
@@ -214,12 +219,12 @@ export async function startOnlinePayment(
 	}
 
 	// 3) Simpan halaman bayar
-	await transact((tx) => {
-		tx.update(payments)
+	await transact(async (tx) => {
+		await tx
+			.update(payments)
 			.set({ redirectUrl: snap.redirectUrl, expiresAt: prep.expiresAt })
-			.where(eq(payments.id, prep.paymentId))
-			.run();
-		logActivity(
+			.where(eq(payments.id, prep.paymentId));
+		await logActivity(
 			userId,
 			'payment.start',
 			'order',
@@ -245,8 +250,30 @@ const channelLabel = (type: string | null | undefined) =>
 export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult> {
 	const toCancel: string[] = [];
 
-	const result = await transact((tx): ApplyResult => {
-		const pay = tx.select().from(payments).where(eq(payments.gatewayOrderId, s.order_id)).get();
+	const result = await transact(async (tx): Promise<ApplyResult> => {
+		toCancel.length = 0; // percobaan ulang (deadlock) mulai bersih
+		const [found] = await tx
+			.select()
+			.from(payments)
+			.where(eq(payments.gatewayOrderId, s.order_id))
+			.limit(1);
+		if (!found) return 'unknown';
+
+		// Kunci pesanan dulu (urutan yang sama dengan jalur lain: pesanan → pembayaran), lalu baris pembayarannya:
+		// notifikasi/sinkron dobel yang serentak dilayani satu per satu, yang kedua melihat status hasil yang pertama.
+		const [o] = await tx
+			.select()
+			.from(orders)
+			.where(eq(orders.id, found.orderId))
+			.limit(1)
+			.for('update');
+		const others = await tx
+			.select()
+			.from(payments)
+			.where(eq(payments.orderId, found.orderId))
+			.orderBy(payments.id)
+			.for('update');
+		const pay = others.find((p) => p.id === found.id);
 		if (!pay) return 'unknown';
 
 		// nominal harus persis sama dengan tagihan; selisih = notifikasi janggal, jangan dipercaya
@@ -255,7 +282,6 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 			return 'ignored';
 		}
 
-		const o = tx.select().from(orders).where(eq(orders.id, pay.orderId)).get();
 		if (!o) return 'ignored';
 
 		const ch = channelOf(s);
@@ -271,26 +297,25 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 		switch (classify(s)) {
 			case 'paid': {
 				if (pay.status === 'dikonfirmasi' || pay.status === 'dikembalikan') {
-					tx.update(payments).set(detail).where(eq(payments.id, pay.id)).run();
+					await tx.update(payments).set(detail).where(eq(payments.id, pay.id));
 					return 'ignored';
 				}
-				const others = tx.select().from(payments).where(eq(payments.orderId, o.id)).all();
 				const alreadyPaid = others.some((p) => p.id !== pay.id && p.status === 'dikonfirmasi');
 
 				// Hanya pesanan yang masih menunggu bayar yang boleh dimajukan; selain itu (dibatalkan, atau sudah
 				// diproses/dikirim/selesai lewat pembayaran lain) status TIDAK boleh ditimpa → tandai refund.
 				const payable = o.status === 'menunggu_pembayaran' || o.status === 'menunggu_konfirmasi';
 				if (!payable || alreadyPaid) {
-					tx.update(payments)
+					await tx
+						.update(payments)
 						.set({
 							...detail,
 							status: 'dikembalikan',
 							note:
 								o.status === 'dibatalkan' ? PAYMENT_NOTE_LATE_REFUND : PAYMENT_NOTE_DOUBLE_REFUND
 						})
-						.where(eq(payments.id, pay.id))
-						.run();
-					logActivity(
+						.where(eq(payments.id, pay.id));
+					await logActivity(
 						null,
 						'payment.refund_needed',
 						'order',
@@ -303,7 +328,8 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 					return 'applied';
 				}
 
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({
 						...detail,
 						status: 'dikonfirmasi',
@@ -311,23 +337,22 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 						confirmedAt: now,
 						note: null
 					})
-					.where(eq(payments.id, pay.id))
-					.run();
+					.where(eq(payments.id, pay.id));
 				// bukti transfer / percobaan online lain yang masih menunggu tidak lagi relevan
 				for (const p of others) {
 					if (p.id === pay.id || p.status !== 'menunggu') continue;
-					tx.update(payments)
+					await tx
+						.update(payments)
 						.set({ status: 'ditolak', note: `Pesanan sudah dibayar lewat ${label}` })
-						.where(eq(payments.id, p.id))
-						.run();
+						.where(eq(payments.id, p.id));
 					if (p.gatewayOrderId) toCancel.push(p.gatewayOrderId);
 				}
 				// Lunas otomatis: langsung diproses (melewati menunggu_konfirmasi yang khusus transfer manual)
-				tx.update(orders)
+				await tx
+					.update(orders)
 					.set({ status: 'diproses', updatedAt: now })
-					.where(eq(orders.id, o.id))
-					.run();
-				logActivity(
+					.where(eq(orders.id, o.id));
+				await logActivity(
 					null,
 					'payment.confirm',
 					'order',
@@ -340,7 +365,8 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 			}
 
 			case 'failed': {
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({
 						...detail,
 						...(pay.status === 'menunggu'
@@ -353,21 +379,20 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 								}
 							: {})
 					})
-					.where(eq(payments.id, pay.id))
-					.run();
+					.where(eq(payments.id, pay.id));
 				return pay.status === 'menunggu' ? 'applied' : 'ignored';
 			}
 
 			case 'refunded': {
 				if (pay.status !== 'dikonfirmasi') {
-					tx.update(payments).set(detail).where(eq(payments.id, pay.id)).run();
+					await tx.update(payments).set(detail).where(eq(payments.id, pay.id));
 					return 'ignored';
 				}
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({ ...detail, status: 'dikembalikan', note: 'Dana dikembalikan lewat Midtrans' })
-					.where(eq(payments.id, pay.id))
-					.run();
-				logActivity(
+					.where(eq(payments.id, pay.id));
+				await logActivity(
 					null,
 					'payment.refund',
 					'order',
@@ -381,14 +406,14 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 			case 'partial_refund': {
 				// Refund/chargeback sebagian: status pembayaran & pesanan tidak diubah, cukup tandai agar admin meninjau
 				if (pay.status !== 'dikonfirmasi' || pay.note === PAYMENT_NOTE_PARTIAL_REFUND) {
-					tx.update(payments).set(detail).where(eq(payments.id, pay.id)).run();
+					await tx.update(payments).set(detail).where(eq(payments.id, pay.id));
 					return 'ignored';
 				}
-				tx.update(payments)
+				await tx
+					.update(payments)
 					.set({ ...detail, note: PAYMENT_NOTE_PARTIAL_REFUND })
-					.where(eq(payments.id, pay.id))
-					.run();
-				logActivity(
+					.where(eq(payments.id, pay.id));
+				await logActivity(
 					null,
 					'payment.partial_refund',
 					'order',
@@ -401,7 +426,7 @@ export async function applyGatewayStatus(s: MidtransStatus): Promise<ApplyResult
 
 			default: {
 				// pending: simpan nomor VA / kode bayar agar bisa ditampilkan ke pelanggan
-				tx.update(payments).set(detail).where(eq(payments.id, pay.id)).run();
+				await tx.update(payments).set(detail).where(eq(payments.id, pay.id));
 				return 'applied';
 			}
 		}

@@ -13,7 +13,8 @@ import type { RequestHandler } from './$types';
  */
 export const GET: RequestHandler = async ({ locals, url }) => {
 	const user = requireRole(locals, 'konsumen');
-	if (rateLimit(`ongkir|${user.id}`, 60, 60_000)) throw error(429, 'Terlalu banyak permintaan');
+	if (await rateLimit(`ongkir|${user.id}`, 60, 60_000))
+		throw error(429, 'Terlalu banyak permintaan');
 
 	const postal = url.searchParams.get('postal') ?? '';
 	if (!/^[0-9]{5}$/.test(postal)) throw error(400, 'Kode pos harus 5 digit');

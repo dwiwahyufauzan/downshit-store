@@ -16,20 +16,20 @@
  * Cara kerja: kejadian disimulasikan berurutan menurut waktu (stok berubah saat pesanan dibuat/dibatalkan),
  * jadi stok tidak pernah negatif dan tiap mutasi `stock_after` cocok dengan stok sebenarnya.
  * Seluruh perubahan database dalam SATU transaksi + diperiksa asersi di akhir; gagal = tidak ada yang berubah.
- * Aman dijalankan berulang (ditandai di tabel settings). Cadangan DB dibuat dulu di ./backups.
+ * Aman dijalankan berulang (ditandai di tabel settings). Tidak ada cadangan otomatis: jalankan `npm run ops:backup`
+ * dulu bila databasenya berisi data penting.
  *
  * Pakai:  npm run db:seed-demo
  */
-import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
 import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import { migrateDatabase } from '../src/lib/server/db/migrator';
 import { formatAddress, type AddressParts } from '../src/lib/utils/address';
 import { slugify } from '../src/lib/utils/slug';
+import { openDb, type Q } from './_db';
 
 if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'true') {
 	throw new Error(
@@ -37,7 +37,6 @@ if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'tr
 	);
 }
 
-const DB_PATH = process.env.DATABASE_URL || 'downshit.db';
 const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || './uploads');
 const MARKER = 'seed_demo_2026_11';
 const PASSWORD = process.env.SEED_DEFAULT_PASSWORD || 'Ganti-Password-123!';
@@ -469,13 +468,21 @@ const NOTES = [
 /* Program utama                                                          */
 /* ====================================================================== */
 async function main() {
-	const sqlite = new Database(DB_PATH);
-	sqlite.pragma('busy_timeout = 8000');
-	sqlite.pragma('journal_mode = WAL');
-	sqlite.pragma('foreign_keys = ON');
+	const { q: dbq, tx, close } = openDb();
+	try {
+		await seed(dbq, tx);
+	} finally {
+		await close();
+	}
+}
 
-	if (sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get()) {
-		if (sqlite.prepare('SELECT 1 FROM settings WHERE key = ?').get(MARKER)) {
+async function seed(dbq: Q, tx: <T>(fn: (q: Q) => Promise<T>) => Promise<T>) {
+	if (
+		await dbq.get(
+			"SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'settings'"
+		)
+	) {
+		if (await dbq.get('SELECT 1 FROM settings WHERE `key` = ?', [MARKER])) {
 			console.log(
 				'Data demo ini sudah pernah diisi (ditandai di settings). Tidak ada yang diubah.'
 			);
@@ -483,21 +490,12 @@ async function main() {
 		}
 	}
 
-	// 0) skema terbaru (migrasi berversi) + cadangan sebelum menyentuh data
-	const m = migrateDatabase(sqlite);
-	if (m.legacy)
-		console.log(`  database lama disusul ke baseline (${m.columnsAdded} kolom ditambahkan)`);
-	mkdirSync('backups', { recursive: true });
-	const backup = path.join(
-		'backups',
-		`sebelum-seed-demo-${new Date().toISOString().replace(/[:.]/g, '-')}.db`
-	);
-	await sqlite.backup(backup);
-	console.log(`  cadangan: ${backup}`);
+	// 0) skema terbaru (migrasi berversi); URL sudah divalidasi openDb()
+	await migrateDatabase(process.env.DATABASE_URL as string);
 
-	const q = (sql: string) => sqlite.prepare(sql);
-	const admin = q("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").get() as
-		{ id: number } | undefined;
+	const admin = await dbq.get<{ id: number }>(
+		"SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1"
+	);
 	if (!admin) throw new Error('Akun admin belum ada: jalankan `npm run db:seed` dulu.');
 	const adminId = admin.id;
 
@@ -505,17 +503,18 @@ async function main() {
 	// Foto produk & bundling memakai gambar yang SUDAH ADA di toko (dipakai bergantian); placeholder hanya dibuat
 	// bila toko belum punya gambar sama sekali. Foto ulasan & bukti transfer selalu berupa berkas baru.
 	const onDisk = (u: string) => existsSync(path.join(UPLOAD_DIR, u.replace(/^\/uploads\//, '')));
+	// GROUP BY + MIN(id) = DISTINCT urut menurut kemunculan pertama (MySQL melarang ORDER BY kolom di luar SELECT DISTINCT)
 	const poolProducts = (
-		q(
-			'SELECT DISTINCT image_url u FROM products WHERE image_url IS NOT NULL ORDER BY id'
-		).all() as { u: string }[]
+		await dbq.all<{ u: string }>(
+			'SELECT image_url u FROM products WHERE image_url IS NOT NULL GROUP BY image_url ORDER BY MIN(id)'
+		)
 	)
 		.map((r) => r.u)
 		.filter(onDisk);
 	const poolBundles = (
-		q('SELECT DISTINCT image_url u FROM bundles WHERE image_url IS NOT NULL ORDER BY id').all() as {
-			u: string;
-		}[]
+		await dbq.all<{ u: string }>(
+			'SELECT image_url u FROM bundles WHERE image_url IS NOT NULL GROUP BY image_url ORDER BY MIN(id)'
+		)
 	)
 		.map((r) => r.u)
 		.filter(onDisk);
@@ -549,85 +548,125 @@ async function main() {
 		proofPool.push(await placeholder('proofs', `Bukti transfer #${i + 1}`, 140, false));
 	const passwordHash = await hash(PASSWORD, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
 
-	/* ---------- Statement ---------- */
-	const insProduct =
-		q(`INSERT INTO products (category_id, name, slug, description, price, stock, weight_grams, image_url, is_bundleable, is_active, created_at, updated_at)
+	// Semua penulisan dalam SATU transaksi (gagal = rollback); `q(sql)` membungkus `tq` ala prepared statement
+	const r = await tx(async (tq) => {
+		const q = (sql: string) => ({
+			run: (...p: unknown[]) => tq.run(sql, p),
+			get: (...p: unknown[]) => tq.get(sql, p),
+			all: (...p: unknown[]) => tq.all(sql, p)
+		});
+
+		/* ---------- Statement ---------- */
+		const insProduct =
+			q(`INSERT INTO products (category_id, name, slug, description, price, stock, weight_grams, image_url, is_bundleable, is_active, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, 0, ?, ?, 1, 1, ?, ?)`);
-	const insSize = q(
-		'INSERT INTO product_sizes (product_id, label, stock, sort_order) VALUES (?, ?, 0, ?)'
-	);
-	const insGallery = q(
-		'INSERT INTO product_images (product_id, image_url, sort_order) VALUES (?, ?, ?)'
-	);
-	const insUser =
-		q(`INSERT INTO users (name, email, phone, address, address_province, address_city, address_district, address_village, address_detail,
+		const insSize = q(
+			'INSERT INTO product_sizes (product_id, label, stock, sort_order) VALUES (?, ?, 0, ?)'
+		);
+		const insGallery = q(
+			'INSERT INTO product_images (product_id, image_url, sort_order) VALUES (?, ?, ?)'
+		);
+		const insUser =
+			q(`INSERT INTO users (name, email, phone, address, address_province, address_city, address_district, address_village, address_detail,
 		address_postal_code, address_village_code, password_hash, role, is_active, created_at, updated_at, must_change_password)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'konsumen', 1, ?, ?, 0)`);
-	const updUserAddr =
-		q(`UPDATE users SET address=?, address_province=?, address_city=?, address_district=?, address_village=?, address_detail=?,
+		const updUserAddr =
+			q(`UPDATE users SET address=?, address_province=?, address_city=?, address_district=?, address_village=?, address_detail=?,
 		address_postal_code=?, address_village_code=?, updated_at=? WHERE id=?`);
-	const insLog = q(
-		'INSERT INTO activity_logs (user_id, action, entity, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-	);
-	const log = (
-		uid: number | null,
-		action: string,
-		entity: string,
-		entityId: number | null,
-		desc: string,
-		t: number
-	) => insLog.run(uid, action, entity, entityId, desc.slice(0, 255), iso(t));
+		const insLog = q(
+			'INSERT INTO activity_logs (user_id, action, entity, entity_id, description, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+		);
+		const log = async (
+			uid: number | null,
+			action: string,
+			entity: string,
+			entityId: number | null,
+			desc: string,
+			t: number
+		) => insLog.run(uid, action, entity, entityId, desc.slice(0, 255), iso(t));
 
-	const getProd = q('SELECT id, name, price, stock, is_active FROM products WHERE id = ?');
-	const getSizeRow = q('SELECT stock FROM product_sizes WHERE product_id = ? AND label = ?');
-	const addProdStock = q('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?');
-	const addSizeStock = q(
-		'UPDATE product_sizes SET stock = stock + ?, updated_at = ? WHERE product_id = ? AND label = ?'
-	);
-	const addBundleStock = q('UPDATE bundles SET stock = stock + ?, updated_at = ? WHERE id = ?');
-	const insMove =
-		q(`INSERT INTO stock_movements (product_id, bundle_id, type, quantity_change, stock_after, reference_type, reference_id, note, created_by, created_at, size)
+		const getProd = q('SELECT id, name, price, stock, is_active FROM products WHERE id = ?');
+		const getSizeRow = q('SELECT stock FROM product_sizes WHERE product_id = ? AND label = ?');
+		const addProdStock = q('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?');
+		const addSizeStock = q(
+			'UPDATE product_sizes SET stock = stock + ?, updated_at = ? WHERE product_id = ? AND label = ?'
+		);
+		const addBundleStock = q('UPDATE bundles SET stock = stock + ?, updated_at = ? WHERE id = ?');
+		const insMove =
+			q(`INSERT INTO stock_movements (product_id, bundle_id, type, quantity_change, stock_after, reference_type, reference_id, note, created_by, created_at, size)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-	const touched = new Set<string>(); // "p:ID:UKURAN" / "b:ID" yang mutasinya perlu diverifikasi
+		const touched = new Set<string>(); // "p:ID:UKURAN" / "b:ID" yang mutasinya perlu diverifikasi
 
-	/** Ubah stok produk (per ukuran bila ada) + catat mutasi. Negatif = kurang (harus cukup). */
-	function moveProduct(
-		productId: number,
-		size: string,
-		change: number,
-		type: string,
-		refType: string | null,
-		refId: number | null,
-		note: string | null,
-		by: number | null,
-		t: number
-	) {
-		if (size) {
-			const cur = (getSizeRow.get(productId, size) as { stock: number } | undefined)?.stock;
-			if (cur === undefined || cur + change < 0)
-				throw new Error(`stok ${productId}/${size} tidak cukup`);
-			addSizeStock.run(change, iso(t), productId, size);
-			addProdStock.run(change, iso(t), productId);
-			insMove.run(
-				productId,
+		/** Ubah stok produk (per ukuran bila ada) + catat mutasi. Negatif = kurang (harus cukup). */
+		async function moveProduct(
+			productId: number,
+			size: string,
+			change: number,
+			type: string,
+			refType: string | null,
+			refId: number | null,
+			note: string | null,
+			by: number | null,
+			t: number
+		) {
+			if (size) {
+				const cur = ((await getSizeRow.get(productId, size)) as { stock: number } | undefined)
+					?.stock;
+				if (cur === undefined || cur + change < 0)
+					throw new Error(`stok ${productId}/${size} tidak cukup`);
+				await addSizeStock.run(change, iso(t), productId, size);
+				await addProdStock.run(change, iso(t), productId);
+				await insMove.run(
+					productId,
+					null,
+					type,
+					change,
+					cur + change,
+					refType,
+					refId,
+					note,
+					by,
+					iso(t),
+					size
+				);
+			} else {
+				const cur = ((await getProd.get(productId)) as { stock: number }).stock;
+				if (cur + change < 0) throw new Error(`stok ${productId} tidak cukup`);
+				await addProdStock.run(change, iso(t), productId);
+				await insMove.run(
+					productId,
+					null,
+					type,
+					change,
+					cur + change,
+					refType,
+					refId,
+					note,
+					by,
+					iso(t),
+					null
+				);
+			}
+			touched.add(`p:${productId}:${size}`);
+		}
+		async function moveBundle(
+			bundleId: number,
+			change: number,
+			type: string,
+			refType: string | null,
+			refId: number | null,
+			note: string | null,
+			by: number | null,
+			t: number
+		) {
+			const cur = (
+				(await q('SELECT stock FROM bundles WHERE id = ?').get(bundleId)) as { stock: number }
+			).stock;
+			if (cur + change < 0) throw new Error(`kuota paket ${bundleId} tidak cukup`);
+			await addBundleStock.run(change, iso(t), bundleId);
+			await insMove.run(
 				null,
-				type,
-				change,
-				cur + change,
-				refType,
-				refId,
-				note,
-				by,
-				iso(t),
-				size
-			);
-		} else {
-			const cur = (getProd.get(productId) as { stock: number }).stock;
-			if (cur + change < 0) throw new Error(`stok ${productId} tidak cukup`);
-			addProdStock.run(change, iso(t), productId);
-			insMove.run(
-				productId,
-				null,
+				bundleId,
 				type,
 				change,
 				cur + change,
@@ -638,95 +677,75 @@ async function main() {
 				iso(t),
 				null
 			);
+			touched.add(`b:${bundleId}`);
 		}
-		touched.add(`p:${productId}:${size}`);
-	}
-	function moveBundle(
-		bundleId: number,
-		change: number,
-		type: string,
-		refType: string | null,
-		refId: number | null,
-		note: string | null,
-		by: number | null,
-		t: number
-	) {
-		const cur = (q('SELECT stock FROM bundles WHERE id = ?').get(bundleId) as { stock: number })
-			.stock;
-		if (cur + change < 0) throw new Error(`kuota paket ${bundleId} tidak cukup`);
-		addBundleStock.run(change, iso(t), bundleId);
-		insMove.run(null, bundleId, type, change, cur + change, refType, refId, note, by, iso(t), null);
-		touched.add(`b:${bundleId}`);
-	}
 
-	/* ---------- Pembelian (restock) ---------- */
-	const purchaseSeq = new Map<string, number>();
-	const insPurchase =
-		q(`INSERT INTO purchases (code, supplier_name, purchase_date, total_cost, note, created_by, created_at, status, received_at)
+		/* ---------- Pembelian (restock) ---------- */
+		const purchaseSeq = new Map<string, number>();
+		const insPurchase =
+			q(`INSERT INTO purchases (code, supplier_name, purchase_date, total_cost, note, created_by, created_at, status, received_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'diterima', ?)`);
-	const insPItem = q(
-		'INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost, size) VALUES (?, ?, ?, ?, ?)'
-	);
-	function purchase(
-		t: number,
-		supplier: string,
-		note: string,
-		lines: { productId: number; size: string; qty: number; cost: number }[]
-	) {
-		const ymd = ymd6(t);
-		const n =
-			(purchaseSeq.get(ymd) ??
-				(
-					q('SELECT COUNT(*) n FROM purchases WHERE code LIKE ?').get(`PBL-${ymd}-%`) as {
-						n: number;
-					}
-				).n) + 1;
-		purchaseSeq.set(ymd, n);
-		const code = `PBL-${ymd}-${String(n).padStart(3, '0')}`;
-		const total = lines.reduce((s, l) => s + l.qty * l.cost, 0);
-		const date = new Date(t + 7 * HOUR).toISOString().slice(0, 10);
-		const pid = Number(
-			insPurchase.run(code, supplier, date, total, note, adminId, iso(t), iso(t)).lastInsertRowid
+		const insPItem = q(
+			'INSERT INTO purchase_items (purchase_id, product_id, quantity, unit_cost, size) VALUES (?, ?, ?, ?, ?)'
 		);
-		for (const l of lines) {
-			insPItem.run(pid, l.productId, l.qty, l.cost, l.size);
-			moveProduct(
-				l.productId,
-				l.size,
-				l.qty,
-				'pembelian',
+		async function purchase(
+			t: number,
+			supplier: string,
+			note: string,
+			lines: { productId: number; size: string; qty: number; cost: number }[]
+		) {
+			const ymd = ymd6(t);
+			const n =
+				(purchaseSeq.get(ymd) ??
+					(
+						(await q('SELECT COUNT(*) n FROM purchases WHERE code LIKE ?').get(`PBL-${ymd}-%`)) as {
+							n: number;
+						}
+					).n) + 1;
+			purchaseSeq.set(ymd, n);
+			const code = `PBL-${ymd}-${String(n).padStart(3, '0')}`;
+			const total = lines.reduce((s, l) => s + l.qty * l.cost, 0);
+			const date = new Date(t + 7 * HOUR).toISOString().slice(0, 10);
+			const pid = (
+				await insPurchase.run(code, supplier, date, total, note, adminId, iso(t), iso(t))
+			).insertId;
+			for (const l of lines) {
+				await insPItem.run(pid, l.productId, l.qty, l.cost, l.size);
+				await moveProduct(
+					l.productId,
+					l.size,
+					l.qty,
+					'pembelian',
+					'purchase',
+					pid,
+					`Pembelian ${code}`,
+					adminId,
+					t
+				);
+			}
+			await log(
+				adminId,
+				'purchase.create',
 				'purchase',
 				pid,
-				`Pembelian ${code}`,
-				adminId,
+				`Pembelian ${code} dari ${supplier} senilai Rp ${rupiah(total)}`,
 				t
 			);
 		}
-		log(
-			adminId,
-			'purchase.create',
-			'purchase',
-			pid,
-			`Pembelian ${code} dari ${supplier} senilai Rp ${rupiah(total)}`,
-			t
-		);
-	}
 
-	const run = sqlite.transaction(() => {
 		/* ================= 1) Produk baru + stok awal lewat pembelian ================= */
 		const catId = Object.fromEntries(
-			(q('SELECT id, slug FROM categories').all() as { id: number; slug: string }[]).map((c) => [
-				c.slug,
-				c.id
-			])
+			((await q('SELECT id, slug FROM categories').all()) as { id: number; slug: string }[]).map(
+				(c) => [c.slug, c.id]
+			)
 		);
 		const created = new Map<string, number>();
 		const launchStart = wib('2026-11-12', '09:00');
-		NEW_PRODUCTS.forEach((p, i) => {
+		for (const [i, p] of NEW_PRODUCTS.entries()) {
 			const t = launchStart + i * 6 * HOUR;
 			const im = imgs.get(p.name)!;
-			const id = Number(
-				insProduct.run(
+			const id = (
+				await insProduct.run(
 					catId[p.cat],
 					p.name,
 					slugify(p.name),
@@ -736,14 +755,15 @@ async function main() {
 					im.main,
 					iso(t),
 					iso(t)
-				).lastInsertRowid
-			);
-			insGallery.run(id, im.main, 0);
-			insGallery.run(id, im.extra, 1);
-			if (p.sizes) SIZE_SETS[p.sizes].forEach((label, k) => insSize.run(id, label, k));
+				)
+			).insertId;
+			await insGallery.run(id, im.main, 0);
+			await insGallery.run(id, im.extra, 1);
+			if (p.sizes)
+				for (const [k, label] of SIZE_SETS[p.sizes].entries()) await insSize.run(id, label, k);
 			created.set(p.name, id);
-			log(adminId, 'product.create', 'product', id, `Produk ${p.name} dibuat`, t);
-		});
+			await log(adminId, 'product.create', 'product', id, `Produk ${p.name} dibuat`, t);
+		}
 		// stok awal: tiga pembelian per kategori (14–16 Nov), dicatat sebagai mutasi pembelian
 		for (const cat of ['kaos', 'hoodie', 'celana', 'aksesoris'] as const) {
 			const lines: { productId: number; size: string; qty: number; cost: number }[] = [];
@@ -755,7 +775,7 @@ async function main() {
 					);
 				else lines.push({ productId: id, size: '', qty: p.stock, cost: p.cost });
 			}
-			purchase(
+			await purchase(
 				wib('2026-11-15', '10:00') +
 					['kaos', 'hoodie', 'celana', 'aksesoris'].indexOf(cat) * 3 * HOUR,
 				SUPPLIERS[cat],
@@ -781,13 +801,16 @@ async function main() {
 									: /longsleeve/i.test(name)
 										? 280
 										: 240;
-		for (const r of q(`SELECT p.id, p.name, c.slug cat FROM products p LEFT JOIN categories c ON c.id = p.category_id
-			WHERE p.weight_grams = 300 AND p.id NOT IN (${[...created.values()].join(',')})`).all() as {
+		for (const r of (await q(`SELECT p.id, p.name, c.slug cat FROM products p LEFT JOIN categories c ON c.id = p.category_id
+			WHERE p.weight_grams = 300 AND p.id NOT IN (${[...created.values()].join(',')})`).all()) as {
 			id: number;
 			name: string;
 			cat: string;
 		}[]) {
-			q('UPDATE products SET weight_grams = ? WHERE id = ?').run(weightOf(r.name, r.cat), r.id);
+			await q('UPDATE products SET weight_grams = ? WHERE id = ?').run(
+				weightOf(r.name, r.cat),
+				r.id
+			);
 		}
 
 		/* ================= 2) Bundling baru dari produk baru ================= */
@@ -820,14 +843,14 @@ async function main() {
 			}
 		];
 		const newBundleIds: number[] = [];
-		bundleDefs.forEach((b, i) => {
+		for (const [i, b] of bundleDefs.entries()) {
 			const t = wib('2026-11-16', '13:00') + i * 2 * HOUR;
 			const normal = b.items.reduce(
 				(s, [n, qty]) => s + NEW_PRODUCTS.find((p) => p.name === n)!.price * qty,
 				0
 			);
-			const bid = Number(
-				insBundle.run(
+			const bid = (
+				await insBundle.run(
 					b.name,
 					slugify(b.name),
 					b.desc,
@@ -835,10 +858,10 @@ async function main() {
 					bundleImgs[i],
 					iso(t),
 					iso(t)
-				).lastInsertRowid
-			);
-			for (const [n, qty] of b.items) insBI.run(bid, created.get(n)!, qty);
-			moveBundle(
+				)
+			).insertId;
+			for (const [n, qty] of b.items) await insBI.run(bid, created.get(n)!, qty);
+			await moveBundle(
 				bid,
 				b.quota,
 				'penyesuaian',
@@ -848,14 +871,14 @@ async function main() {
 				adminId,
 				t
 			);
-			log(adminId, 'bundle.create', 'bundle', bid, `Paket ${b.name} dibuat`, t);
+			await log(adminId, 'bundle.create', 'bundle', bid, `Paket ${b.name} dibuat`, t);
 			newBundleIds.push(bid);
-		});
+		}
 
 		/* ================= 3) Pelanggan: baru + alamat terstruktur ================= */
 		const newUsers: { id: number; name: string; addr: Addr; createdAt: number }[] = [];
 		const usedEmails = new Set(
-			(q('SELECT email FROM users').all() as { email: string }[]).map((u) => u.email)
+			((await q('SELECT email FROM users').all()) as { email: string }[]).map((u) => u.email)
 		);
 		for (let i = 0; i < 14; i++) {
 			const name = `${FIRST[i]} ${LAST[(i * 5 + 3) % LAST.length]}`;
@@ -864,8 +887,8 @@ async function main() {
 			usedEmails.add(email);
 			const addr = randomAddress();
 			const t = wib('2026-11-03', '08:00') + Math.floor(rng() * 21 * DAY);
-			const id = Number(
-				insUser.run(
+			const id = (
+				await insUser.run(
 					name,
 					email,
 					`08${rint(11, 99)}${String(rint(0, 99999999)).padStart(8, '0')}`,
@@ -880,19 +903,19 @@ async function main() {
 					passwordHash,
 					iso(t),
 					iso(t)
-				).lastInsertRowid
-			);
+				)
+			).insertId;
 			newUsers.push({ id, name, addr, createdAt: t });
-			log(id, 'auth.register', 'user', id, `Pelanggan baru terdaftar: ${name}`, t);
+			await log(id, 'auth.register', 'user', id, `Pelanggan baru terdaftar: ${name}`, t);
 		}
 		// pelanggan contoh yang sudah ada: alamat teks bebas → terstruktur
-		const sample = q(
+		const sample = (await q(
 			"SELECT id, name, created_at FROM users WHERE role='konsumen' AND email LIKE '%@example.com' AND address_village_code IS NULL"
-		).all() as { id: number; name: string; created_at: string }[];
+		).all()) as { id: number; name: string; created_at: string }[];
 		const customerAddr = new Map<number, Addr>();
 		for (const u of sample) {
 			const a = randomAddress();
-			updUserAddr.run(
+			await updUserAddr.run(
 				formatAddress(a),
 				a.province,
 				a.city,
@@ -911,9 +934,9 @@ async function main() {
 		// pelanggan yang boleh berbelanja: contoh (aktif) + baru
 		type Cust = { id: number; name: string; phone: string; addr: Addr; createdAt: number };
 		const customers: Cust[] = (
-			q(
+			(await q(
 				"SELECT id, name, phone, created_at FROM users WHERE role='konsumen' AND is_active=1 AND email LIKE '%@example.com'"
-			).all() as { id: number; name: string; phone: string; created_at: string }[]
+			).all()) as { id: number; name: string; phone: string; created_at: string }[]
 		)
 			.filter((u) => customerAddr.has(u.id))
 			.map((u) => ({
@@ -1094,10 +1117,11 @@ async function main() {
 				pref: 0.6
 			}
 		];
-		const vouchers: V[] = vlist.map((v) => {
+		const vouchers: V[] = [];
+		for (const v of vlist) {
 			const { desc, home, ...rest } = v;
-			const id = Number(
-				insVoucher.run(
+			const id = (
+				await insVoucher.run(
 					v.code,
 					desc,
 					v.type,
@@ -1112,9 +1136,9 @@ async function main() {
 					home ? 1 : 0,
 					iso(wib('2026-11-01')),
 					iso(wib('2026-11-01'))
-				).lastInsertRowid
-			);
-			log(
+				)
+			).insertId;
+			await log(
 				adminId,
 				'voucher.create',
 				'voucher',
@@ -1122,27 +1146,26 @@ async function main() {
 				`Voucher ${v.code} dibuat`,
 				wib('2026-11-01', '09:00')
 			);
-			return { id, ...rest };
-		});
+			vouchers.push({ id, ...rest });
+		}
 		const insRedeem = q(
 			'INSERT INTO voucher_redemptions (voucher_id, user_id, order_id, created_at) VALUES (?, ?, ?, ?)'
 		);
 		const bumpVoucher = q('UPDATE vouchers SET used_count = used_count + ? WHERE id = ?');
-		const userVoucherUse = (vid: number, uid: number) =>
+		const userVoucherUse = async (vid: number, uid: number) =>
 			(
-				q('SELECT COUNT(*) n FROM voucher_redemptions WHERE voucher_id = ? AND user_id = ?').get(
-					vid,
-					uid
-				) as { n: number }
+				(await q(
+					'SELECT COUNT(*) n FROM voucher_redemptions WHERE voucher_id = ? AND user_id = ?'
+				).get(vid, uid)) as { n: number }
 			).n;
-		const usedCount = (vid: number) =>
-			(q('SELECT used_count u FROM vouchers WHERE id = ?').get(vid) as { u: number }).u;
+		const usedCount = async (vid: number) =>
+			((await q('SELECT used_count u FROM vouchers WHERE id = ?').get(vid)) as { u: number }).u;
 
 		/* ================= 5) Simulasi kejadian (pesanan, restock) ================= */
-		type Ev = { t: number; seq: number; run: () => void };
+		type Ev = { t: number; seq: number; run: () => Promise<void> };
 		const queue: Ev[] = [];
 		let seq = 0;
-		const at = (t: number, run: () => void) => queue.push({ t, seq: seq++, run });
+		const at = (t: number, run: () => Promise<void>) => queue.push({ t, seq: seq++, run });
 
 		const insOrder =
 			q(`INSERT INTO orders (code, user_id, status, subtotal, discount, voucher_code, shipping_cost, total, recipient_name, recipient_phone,
@@ -1192,40 +1215,41 @@ async function main() {
 			size: string;
 			comps?: { productId: number; qty: number; size: string }[];
 		};
-		const activeProducts = () =>
-			q(
+		const activeProducts = async () =>
+			(await q(
 				'SELECT p.id, p.name, p.price, p.stock FROM products p WHERE p.is_active = 1 AND p.deleted_at IS NULL AND p.stock > 0'
-			).all() as { id: number; name: string; price: number; stock: number }[];
-		const sizesOf = (pid: number) =>
-			q('SELECT label, stock FROM product_sizes WHERE product_id = ? ORDER BY sort_order, id').all(
-				pid
-			) as { label: string; stock: number }[];
+			).all()) as { id: number; name: string; price: number; stock: number }[];
+		const sizesOf = async (pid: number) =>
+			(await q(
+				'SELECT label, stock FROM product_sizes WHERE product_id = ? ORDER BY sort_order, id'
+			).all(pid)) as { label: string; stock: number }[];
 
 		/** Susun baris pesanan dari stok SAAT INI (null bila tidak ada yang bisa dibeli). */
-		function buildLines(): Line[] | null {
+		async function buildLines(): Promise<Line[] | null> {
 			const lines: Line[] = [];
 			const target = wpick([1, 2, 3], [55, 35, 10]);
 			const newIds = new Set(created.values());
 			let guard = 0;
 			while (lines.length < target && guard++ < 25) {
 				if (chance(0.14) && lines.every((l) => l.kind !== 'bundle')) {
-					const bs = q(
+					const bs = (await q(
 						'SELECT b.id, b.name, b.price, b.stock FROM bundles b WHERE b.is_active = 1 AND b.deleted_at IS NULL AND b.stock > 0'
-					).all() as { id: number; name: string; price: number; stock: number }[];
+					).all()) as { id: number; name: string; price: number; stock: number }[];
 					const b = bs.length ? pick(bs) : null;
 					if (b) {
 						const comps: Line['comps'] = [];
 						let ok = true;
-						for (const c of q(
+						for (const c of (await q(
 							'SELECT bi.product_id pid, bi.quantity qty FROM bundle_items bi WHERE bi.bundle_id = ?'
-						).all(b.id) as { pid: number; qty: number }[]) {
-							const sz = sizesOf(c.pid).filter((s) => s.stock >= c.qty);
-							const prod = getProd.get(c.pid) as { stock: number; is_active: number };
+						).all(b.id)) as { pid: number; qty: number }[]) {
+							const allSizes = await sizesOf(c.pid);
+							const sz = allSizes.filter((s) => s.stock >= c.qty);
+							const prod = (await getProd.get(c.pid)) as { stock: number; is_active: number };
 							if (!prod.is_active || prod.stock < c.qty) {
 								ok = false;
 								break;
 							}
-							if (sizesOf(c.pid).length > 0) {
+							if (allSizes.length > 0) {
 								if (!sz.length) {
 									ok = false;
 									break;
@@ -1247,14 +1271,14 @@ async function main() {
 						}
 					}
 				}
-				const pool = activeProducts();
+				const pool = await activeProducts();
 				if (!pool.length) break;
 				// produk baru lebih sering dibeli (sedang diluncurkan)
 				const p = wpick(
 					pool,
 					pool.map((x) => (newIds.has(x.id) ? 2.2 : 1))
 				);
-				const sz = sizesOf(p.id);
+				const sz = await sizesOf(p.id);
 				let size = '';
 				if (sz.length) {
 					const avail = sz.filter((s) => s.stock > 0);
@@ -1281,16 +1305,17 @@ async function main() {
 			lines: Line[];
 		}[] = [];
 		let proofIdx = 0;
-		let gwSeq = (q('SELECT COUNT(*) n FROM payment_simulations').get() as { n: number }).n + 1;
+		let gwSeq =
+			((await q('SELECT COUNT(*) n FROM payment_simulations').get()) as { n: number }).n + 1;
 		const codes = new Set(
-			(q('SELECT code FROM orders').all() as { code: string }[]).map((o) => o.code)
+			((await q('SELECT code FROM orders').all()) as { code: string }[]).map((o) => o.code)
 		);
 
-		function placeOrder(t0: number) {
+		async function placeOrder(t0: number) {
 			const eligible = customers.filter((c) => c.createdAt <= t0 - 5 * MIN);
 			if (!eligible.length) return;
 			const cust = pick(eligible);
-			const lines = buildLines();
+			const lines = await buildLines();
 			if (!lines) return;
 			const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
 
@@ -1298,13 +1323,14 @@ async function main() {
 			let voucher: V | null = null;
 			let discount = 0;
 			if (chance(0.5)) {
-				const cands = vouchers.filter((v) => {
-					if (!v.active || v.pref <= 0) return false;
-					if ((v.startsAt && t0 < v.startsAt) || (v.endsAt && t0 > v.endsAt)) return false;
-					if (v.limit !== null && usedCount(v.id) >= v.limit) return false;
-					if (userVoucherUse(v.id, cust.id) >= v.perUser) return false;
-					return subtotal >= v.min;
-				});
+				const cands: V[] = [];
+				for (const v of vouchers) {
+					if (!v.active || v.pref <= 0) continue;
+					if ((v.startsAt && t0 < v.startsAt) || (v.endsAt && t0 > v.endsAt)) continue;
+					if (v.limit !== null && (await usedCount(v.id)) >= v.limit) continue;
+					if ((await userVoucherUse(v.id, cust.id)) >= v.perUser) continue;
+					if (subtotal >= v.min) cands.push(v);
+				}
 				if (cands.length) {
 					const v = wpick(
 						cands,
@@ -1337,8 +1363,8 @@ async function main() {
 					}
 				: { name: cust.name, phone: cust.phone };
 			const expires = t0 + 24 * HOUR;
-			const oid = Number(
-				insOrder.run(
+			const oid = (
+				await insOrder.run(
 					code,
 					cust.id,
 					subtotal,
@@ -1357,12 +1383,12 @@ async function main() {
 					iso(expires),
 					iso(t0),
 					iso(t0)
-				).lastInsertRowid
-			);
+				)
+			).insertId;
 			const meta = { type: 'penjualan', refType: 'order', refId: oid };
 			for (const l of lines) {
-				const oi = Number(
-					insOI.run(
+				const oi = (
+					await insOI.run(
 						oid,
 						l.kind,
 						l.kind === 'product' ? l.id : null,
@@ -1372,14 +1398,14 @@ async function main() {
 						l.qty,
 						l.price * l.qty,
 						l.size
-					).lastInsertRowid
-				);
+					)
+				).insertId;
 				if (l.kind === 'product')
-					moveProduct(l.id, l.size, -l.qty, meta.type, meta.refType, oid, null, cust.id, t0);
+					await moveProduct(l.id, l.size, -l.qty, meta.type, meta.refType, oid, null, cust.id, t0);
 				else {
-					moveBundle(l.id, -l.qty, meta.type, meta.refType, oid, null, cust.id, t0);
+					await moveBundle(l.id, -l.qty, meta.type, meta.refType, oid, null, cust.id, t0);
 					for (const c of l.comps!) {
-						moveProduct(
+						await moveProduct(
 							c.productId,
 							c.size,
 							-c.qty * l.qty,
@@ -1390,16 +1416,16 @@ async function main() {
 							cust.id,
 							t0
 						);
-						insOIC.run(oi, c.productId, c.qty * l.qty, c.size);
+						await insOIC.run(oi, c.productId, c.qty * l.qty, c.size);
 					}
 				}
 			}
-			insShip.run(oid, iso(t0));
+			await insShip.run(oid, iso(t0));
 			if (voucher) {
-				insRedeem.run(voucher.id, cust.id, oid, iso(t0));
-				bumpVoucher.run(1, voucher.id);
+				await insRedeem.run(voucher.id, cust.id, oid, iso(t0));
+				await bumpVoucher.run(1, voucher.id);
 			}
-			log(
+			await log(
 				cust.id,
 				'order.create',
 				'order',
@@ -1478,10 +1504,10 @@ async function main() {
 				: null;
 			let payId = 0;
 
-			const startPayment = (t: number) => {
+			const startPayment = async (t: number) => {
 				if (gateway && gw) {
 					const channel = method === 'qris' ? 'other_qris' : gw.type;
-					insSim.run(
+					await insSim.run(
 						gw.orderId,
 						gw.token,
 						total,
@@ -1493,8 +1519,8 @@ async function main() {
 						iso(t),
 						iso(t)
 					);
-					payId = Number(
-						insPay.run(
+					payId = (
+						await insPay.run(
 							oid,
 							method,
 							total,
@@ -1510,9 +1536,9 @@ async function main() {
 							gw.pay || null,
 							`/simulasi-bayar/${gw.token}`,
 							iso(t + 24 * HOUR)
-						).lastInsertRowid
-					);
-					log(
+						)
+					).insertId;
+					await log(
 						cust.id,
 						'payment.start',
 						'order',
@@ -1524,10 +1550,10 @@ async function main() {
 			};
 			if (gateway) at(t0 + 20 * 1000, () => startPayment(t0 + 20 * 1000));
 
-			const uploadProof = (t: number) => {
+			const uploadProof = async (t: number) => {
 				const proof = proofPool[proofIdx++ % proofPool.length];
-				payId = Number(
-					insPay.run(
+				payId = (
+					await insPay.run(
 						oid,
 						'transfer_bank',
 						total,
@@ -1543,15 +1569,15 @@ async function main() {
 						null,
 						null,
 						null
-					).lastInsertRowid
-				);
-				setOrder.run('menunggu_konfirmasi', iso(t), oid);
-				log(cust.id, 'payment.proof', 'order', oid, `Bukti transfer ${code} diunggah`, t);
+					)
+				).insertId;
+				await setOrder.run('menunggu_konfirmasi', iso(t), oid);
+				await log(cust.id, 'payment.proof', 'order', oid, `Bukti transfer ${code} diunggah`, t);
 			};
-			const confirmTransfer = (t: number) => {
-				updPay.run('dikonfirmasi', null, adminId, iso(t), payId);
-				setOrder.run('diproses', iso(t), oid);
-				log(
+			const confirmTransfer = async (t: number) => {
+				await updPay.run('dikonfirmasi', null, adminId, iso(t), payId);
+				await setOrder.run('diproses', iso(t), oid);
+				await log(
 					adminId,
 					'payment.confirm',
 					'order',
@@ -1560,11 +1586,11 @@ async function main() {
 					t
 				);
 			};
-			const settleGateway = (t: number) => {
-				updPay.run('dikonfirmasi', null, null, iso(t), payId);
-				updSim.run('settlement', iso(t), gw!.orderId);
-				setOrder.run('diproses', iso(t), oid);
-				log(
+			const settleGateway = async (t: number) => {
+				await updPay.run('dikonfirmasi', null, null, iso(t), payId);
+				await updSim.run('settlement', iso(t), gw!.orderId);
+				await setOrder.run('diproses', iso(t), oid);
+				await log(
 					null,
 					'payment.confirm',
 					'order',
@@ -1573,14 +1599,14 @@ async function main() {
 					t
 				);
 			};
-			const cancel = (t: number, by: number | null, reason: string) => {
+			const cancel = async (t: number, by: number | null, reason: string) => {
 				for (const l of lines) {
 					if (l.kind === 'product')
-						moveProduct(l.id, l.size, l.qty, 'pembatalan', 'order', oid, null, by, t);
+						await moveProduct(l.id, l.size, l.qty, 'pembatalan', 'order', oid, null, by, t);
 					else {
-						moveBundle(l.id, l.qty, 'pembatalan', 'order', oid, null, by, t);
+						await moveBundle(l.id, l.qty, 'pembatalan', 'order', oid, null, by, t);
 						for (const c of l.comps!)
-							moveProduct(
+							await moveProduct(
 								c.productId,
 								c.size,
 								c.qty * l.qty,
@@ -1593,11 +1619,11 @@ async function main() {
 							);
 					}
 				}
-				for (const p of q(
+				for (const p of (await q(
 					'SELECT id, status, gateway_order_id g FROM payments WHERE order_id = ?'
-				).all(oid) as { id: number; status: string; g: string | null }[]) {
+				).all(oid)) as { id: number; status: string; g: string | null }[]) {
 					if (p.status === 'dikonfirmasi')
-						updPay.run(
+						await updPay.run(
 							'dikembalikan',
 							`Pesanan dibatalkan: ${reason}`.slice(0, 255),
 							null,
@@ -1605,30 +1631,30 @@ async function main() {
 							p.id
 						);
 					else if (p.status === 'menunggu') {
-						updPay.run(
+						await updPay.run(
 							'ditolak',
 							p.g ? 'Waktu pembayaran online habis' : 'Pesanan dibatalkan',
 							null,
 							null,
 							p.id
 						);
-						if (p.g) updSim.run('expire', iso(t), p.g);
+						if (p.g) await updSim.run('expire', iso(t), p.g);
 					}
 				}
 				if (voucher) {
-					q('DELETE FROM voucher_redemptions WHERE order_id = ?').run(oid);
-					bumpVoucher.run(-1, voucher.id);
+					await q('DELETE FROM voucher_redemptions WHERE order_id = ?').run(oid);
+					await bumpVoucher.run(-1, voucher.id);
 				}
-				q(
+				await q(
 					'UPDATE orders SET status = ?, cancel_reason = ?, cancelled_at = ?, updated_at = ? WHERE id = ?'
 				).run('dibatalkan', reason, iso(t), iso(t), oid);
-				log(by, 'order.cancel', 'order', oid, `Pesanan ${code} dibatalkan (${reason})`, t);
+				await log(by, 'order.cancel', 'order', oid, `Pesanan ${code} dibatalkan (${reason})`, t);
 			};
-			const ship_ = (t: number) => {
+			const ship_ = async (t: number) => {
 				const tracking = `${ship.prefix}${String(rint(0, 10 ** 10 - 1)).padStart(10, '0')}`;
-				shipOut.run(ship.courier, tracking, iso(t), iso(t), oid);
-				setOrder.run('dikirim', iso(t), oid);
-				log(
+				await shipOut.run(ship.courier, tracking, iso(t), iso(t), oid);
+				await setOrder.run('dikirim', iso(t), oid);
+				await log(
 					adminId,
 					'shipment.send',
 					'order',
@@ -1637,10 +1663,10 @@ async function main() {
 					t
 				);
 			};
-			const complete = (t: number) => {
-				shipDone.run(iso(t), iso(t), oid);
-				setOrder.run('selesai', iso(t), oid);
-				log(
+			const complete = async (t: number) => {
+				await shipDone.run(iso(t), iso(t), oid);
+				await setOrder.run('selesai', iso(t), oid);
+				await log(
 					cust.id,
 					'order.complete',
 					'order',
@@ -1659,7 +1685,7 @@ async function main() {
 			const tShipFinal = gateway ? tPay + rint(4, 30) * HOUR : tShip;
 			const tDone = tShipFinal + rint(1, 4) * DAY + rint(0, 10) * HOUR;
 			const payStep = (t: number) => (gateway ? settleGateway(t) : uploadProof(t));
-			const sched = (t: number, fn: () => void) => {
+			const sched = (t: number, fn: () => Promise<void>) => {
 				if (t <= NOW) at(t, fn);
 			};
 
@@ -1708,15 +1734,18 @@ async function main() {
 					}
 					sched(tPay, () => uploadProof(tPay));
 					const tr = tPay + rint(30, 240) * MIN;
-					sched(tr, () => {
-						updPay.run('ditolak', 'Nominal transfer tidak sesuai tagihan', adminId, iso(tr), payId);
-						q('UPDATE orders SET status = ?, expires_at = ?, updated_at = ? WHERE id = ?').run(
-							'menunggu_pembayaran',
-							iso(tr + 24 * HOUR),
+					sched(tr, async () => {
+						await updPay.run(
+							'ditolak',
+							'Nominal transfer tidak sesuai tagihan',
+							adminId,
 							iso(tr),
-							oid
+							payId
 						);
-						log(
+						await q(
+							'UPDATE orders SET status = ?, expires_at = ?, updated_at = ? WHERE id = ?'
+						).run('menunggu_pembayaran', iso(tr + 24 * HOUR), iso(tr), oid);
+						await log(
 							adminId,
 							'payment.reject',
 							'order',
@@ -1754,20 +1783,21 @@ async function main() {
 		// restock lanjutan (stok menipis → supplier mengirim)
 		for (const when of [wib('2026-11-22', '10:00'), wib('2026-11-25', '09:30')]) {
 			if (when > NOW) continue;
-			at(when, () => {
-				const low = q(`SELECT ps.product_id pid, ps.label, ps.stock, p.name, p.price, c.slug cat
+			at(when, async () => {
+				const low =
+					(await q(`SELECT ps.product_id pid, ps.label, ps.stock, p.name, p.price, c.slug cat
 					FROM product_sizes ps JOIN products p ON p.id = ps.product_id LEFT JOIN categories c ON c.id = p.category_id
-					WHERE ps.stock <= 3 AND p.is_active = 1 AND p.deleted_at IS NULL ORDER BY ps.stock, ps.product_id LIMIT 14`).all() as {
-					pid: number;
-					label: string;
-					stock: number;
-					name: string;
-					price: number;
-					cat: string;
-				}[];
+					WHERE ps.stock <= 3 AND p.is_active = 1 AND p.deleted_at IS NULL ORDER BY ps.stock, ps.product_id LIMIT 14`).all()) as {
+						pid: number;
+						label: string;
+						stock: number;
+						name: string;
+						price: number;
+						cat: string;
+					}[];
 				const noSize =
-					q(`SELECT p.id pid, p.name, p.price, c.slug cat FROM products p LEFT JOIN categories c ON c.id = p.category_id
-					WHERE p.is_active = 1 AND p.deleted_at IS NULL AND p.stock <= 6 AND NOT EXISTS (SELECT 1 FROM product_sizes s WHERE s.product_id = p.id) LIMIT 6`).all() as {
+					(await q(`SELECT p.id pid, p.name, p.price, c.slug cat FROM products p LEFT JOIN categories c ON c.id = p.category_id
+					WHERE p.is_active = 1 AND p.deleted_at IS NULL AND p.stock <= 6 AND NOT EXISTS (SELECT 1 FROM product_sizes s WHERE s.product_id = p.id) LIMIT 6`).all()) as {
 						pid: number;
 						name: string;
 						price: number;
@@ -1801,7 +1831,7 @@ async function main() {
 					});
 				let k = 0;
 				for (const [supplier, lines] of bySupplier)
-					purchase(when + k++ * 20 * MIN, supplier, 'Restock rutin (stok menipis)', lines);
+					await purchase(when + k++ * 20 * MIN, supplier, 'Restock rutin (stok menipis)', lines);
 			});
 		}
 
@@ -1809,7 +1839,7 @@ async function main() {
 		while (queue.length) {
 			queue.sort((a, b) => a.t - b.t || a.seq - b.seq);
 			const ev = queue.shift()!;
-			ev.run();
+			await ev.run();
 		}
 
 		/* ================= 6) Ulasan (sebagian berfoto) ================= */
@@ -1824,13 +1854,13 @@ async function main() {
 				if (l.kind === 'product') prods.set(l.id, l.name);
 				else
 					for (const c of l.comps!)
-						prods.set(c.productId, (getProd.get(c.productId) as { name: string }).name);
+						prods.set(c.productId, ((await getProd.get(c.productId)) as { name: string }).name);
 			}
 			for (const [pid] of prods) {
 				if (!chance(0.8)) continue;
 				const rating = wpick([5, 4, 3, 2, 1], [58, 26, 9, 4, 3]);
-				const rid = Number(
-					insReview.run(
+				const rid = (
+					await insReview.run(
 						pid,
 						o.userId,
 						o.id,
@@ -1838,9 +1868,9 @@ async function main() {
 						chance(0.82) ? pick(REVIEW_TEXT[rating]) : null,
 						iso(tReview),
 						iso(tReview)
-					).lastInsertRowid
-				);
-				log(
+					)
+				).insertId;
+				await log(
 					o.userId,
 					'review.create',
 					'product',
@@ -1856,7 +1886,7 @@ async function main() {
 						let img = pick(reviewPool);
 						while (used.has(img) && used.size < reviewPool.length) img = pick(reviewPool);
 						used.add(img);
-						insRImg.run(rid, img, i, iso(tReview));
+						await insRImg.run(rid, img, i, iso(tReview));
 						photoCount++;
 					}
 				}
@@ -1868,11 +1898,11 @@ async function main() {
 		const soldOutVariants: { pid: number; size: string }[] = [];
 		for (const name of ['Cipali Run Tee', 'Sawah Night Hoodie']) {
 			const pid = created.get(name)!;
-			const row = q(
+			const row = (await q(
 				'SELECT label, stock FROM product_sizes WHERE product_id = ? AND stock > 0 ORDER BY stock DESC LIMIT 1'
-			).get(pid) as { label: string; stock: number } | undefined;
+			).get(pid)) as { label: string; stock: number } | undefined;
 			if (!row) continue;
-			moveProduct(
+			await moveProduct(
 				pid,
 				row.label,
 				-row.stock,
@@ -1883,7 +1913,7 @@ async function main() {
 				adminId,
 				NOW - 5 * HOUR
 			);
-			log(
+			await log(
 				adminId,
 				'stock.adjust',
 				'product',
@@ -1894,59 +1924,60 @@ async function main() {
 			soldOutVariants.push({ pid, size: row.label });
 		}
 		const insSub = q(
-			'INSERT OR IGNORE INTO stock_subscriptions (user_id, product_id, size, notified_at, created_at) VALUES (?, ?, ?, NULL, ?)'
+			'INSERT IGNORE INTO stock_subscriptions (user_id, product_id, size, notified_at, created_at) VALUES (?, ?, ?, NULL, ?)'
 		);
 		for (const v of soldOutVariants) {
 			for (const c of [...customers].sort(() => rng() - 0.5).slice(0, rint(2, 4)))
-				insSub.run(c.id, v.pid, v.size, iso(NOW - rint(1, 90) * HOUR));
+				await insSub.run(c.id, v.pid, v.size, iso(NOW - rint(1, 90) * HOUR));
 		}
 		// varian yang sudah habis karena terjual juga punya peminat
-		for (const r of q(`SELECT ps.product_id pid, ps.label FROM product_sizes ps JOIN products p ON p.id = ps.product_id
-			WHERE ps.stock = 0 AND p.is_active = 1 AND p.deleted_at IS NULL ORDER BY RANDOM() LIMIT 4`).all() as {
+		for (const r of (await q(`SELECT ps.product_id pid, ps.label FROM product_sizes ps JOIN products p ON p.id = ps.product_id
+			WHERE ps.stock = 0 AND p.is_active = 1 AND p.deleted_at IS NULL ORDER BY RAND() LIMIT 4`).all()) as {
 			pid: number;
 			label: string;
 		}[]) {
 			for (const c of [...customers].sort(() => rng() - 0.5).slice(0, rint(1, 3)))
-				insSub.run(c.id, r.pid, r.label, iso(NOW - rint(1, 200) * HOUR));
+				await insSub.run(c.id, r.pid, r.label, iso(NOW - rint(1, 200) * HOUR));
 		}
 
 		/* ================= 8) Favorit & keranjang ================= */
 		const insWish = q(
-			'INSERT OR IGNORE INTO wishlists (user_id, product_id, created_at) VALUES (?, ?, ?)'
+			'INSERT IGNORE INTO wishlists (user_id, product_id, created_at) VALUES (?, ?, ?)'
 		);
-		const allActive = q(
+		const allActive = (await q(
 			'SELECT id FROM products WHERE is_active = 1 AND deleted_at IS NULL'
-		).all() as { id: number }[];
+		).all()) as { id: number }[];
 		let wishes = 0;
 		for (const c of customers) {
 			const n = rint(0, 4);
 			for (let i = 0; i < n; i++) {
-				insWish.run(c.id, pick(allActive).id, iso(NOW - rint(1, 400) * HOUR));
+				await insWish.run(c.id, pick(allActive).id, iso(NOW - rint(1, 400) * HOUR));
 				wishes++;
 			}
 		}
 		const hasCart = new Set(
-			(q('SELECT user_id FROM carts').all() as { user_id: number }[]).map((c) => c.user_id)
+			((await q('SELECT user_id FROM carts').all()) as { user_id: number }[]).map((c) => c.user_id)
 		);
 		let carts = 0;
 		for (const c of newUsers.filter((u) => !hasCart.has(u.id)).slice(0, 9)) {
-			const cartId = Number(
-				q('INSERT INTO carts (user_id, updated_at) VALUES (?, ?)').run(
+			const cartId = (
+				await q('INSERT INTO carts (user_id, updated_at) VALUES (?, ?)').run(
 					c.id,
 					iso(NOW - rint(1, 120) * HOUR)
-				).lastInsertRowid
-			);
+				)
+			).insertId;
 			const picks = new Set<string>();
 			for (let i = 0; i < rint(1, 3); i++) {
-				const p = pick(activeProducts());
-				const sz = sizesOf(p.id).filter((s) => s.stock > 0);
-				if (sizesOf(p.id).length && !sz.length) continue;
+				const p = pick(await activeProducts());
+				const allSz = await sizesOf(p.id);
+				const sz = allSz.filter((s) => s.stock > 0);
+				if (allSz.length && !sz.length) continue;
 				const size = sz.length ? pick(sz).label : '';
 				if (picks.has(`${p.id}:${size}`)) continue;
 				picks.add(`${p.id}:${size}`);
 				const have = size ? sz.find((s) => s.label === size)!.stock : p.stock;
 				// sebagian baris sengaja tidak dicentang (fitur "pilih item untuk checkout")
-				q(
+				await q(
 					'INSERT INTO cart_items (cart_id, product_id, quantity, size, is_selected) VALUES (?, ?, ?, ?, ?)'
 				).run(cartId, p.id, Math.min(have, rint(1, 2)), size, chance(0.7) ? 1 : 0);
 			}
@@ -1955,24 +1986,26 @@ async function main() {
 
 		/* ================= 9) Pengaturan toko & penanda ================= */
 		const setS = q(
-			'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = ?'
+			'INSERT INTO settings (`key`, value) VALUES (?, ?) AS v ON DUPLICATE KEY UPDATE value = v.value, updated_at = ?'
 		);
-		setS.run('shipping_origin_postal', '41211', iso(NOW));
-		setS.run('shipping_couriers', 'jne,jnt,sicepat,anteraja', iso(NOW));
-		q('INSERT INTO settings (key, value) VALUES (?, ?)').run(MARKER, iso(NOW));
+		await setS.run('shipping_origin_postal', '41211', iso(NOW));
+		await setS.run('shipping_couriers', 'jne,jnt,sicepat,anteraja', iso(NOW));
+		await q('INSERT INTO settings (`key`, value) VALUES (?, ?)').run(MARKER, iso(NOW));
 
 		/* ================= 10) Pemeriksaan konsistensi (gagal = rollback) ================= */
 		const bad = (msg: string): never => {
 			throw new Error(`Pemeriksaan konsistensi GAGAL: ${msg}`);
 		};
-		if ((q('SELECT COUNT(*) n FROM products WHERE stock < 0').get() as { n: number }).n)
+		if (((await q('SELECT COUNT(*) n FROM products WHERE stock < 0').get()) as { n: number }).n)
 			bad('ada stok produk negatif');
-		if ((q('SELECT COUNT(*) n FROM product_sizes WHERE stock < 0').get() as { n: number }).n)
+		if (
+			((await q('SELECT COUNT(*) n FROM product_sizes WHERE stock < 0').get()) as { n: number }).n
+		)
 			bad('ada stok ukuran negatif');
-		if ((q('SELECT COUNT(*) n FROM bundles WHERE stock < 0').get() as { n: number }).n)
+		if (((await q('SELECT COUNT(*) n FROM bundles WHERE stock < 0').get()) as { n: number }).n)
 			bad('ada kuota paket negatif');
 		const drift =
-			q(`SELECT p.id, p.name, p.stock, (SELECT SUM(s.stock) FROM product_sizes s WHERE s.product_id = p.id) AS sz FROM products p
+			await q(`SELECT p.id, p.name, p.stock, (SELECT SUM(s.stock) FROM product_sizes s WHERE s.product_id = p.id) AS sz FROM products p
 			WHERE EXISTS (SELECT 1 FROM product_sizes s WHERE s.product_id = p.id) AND p.stock != (SELECT SUM(s.stock) FROM product_sizes s WHERE s.product_id = p.id)`).all();
 		if (drift.length)
 			bad(`stok produk ≠ jumlah stok ukuran (${JSON.stringify(drift.slice(0, 3))})`);
@@ -1980,50 +2013,54 @@ async function main() {
 			const [kind, id, size] = key.split(':');
 			const last =
 				kind === 'b'
-					? (q(
+					? ((await q(
 							'SELECT stock_after s FROM stock_movements WHERE bundle_id = ? ORDER BY id DESC LIMIT 1'
-						).get(Number(id)) as { s: number } | undefined)
-					: (q(
+						).get(Number(id))) as { s: number } | undefined)
+					: ((await q(
 							"SELECT stock_after s FROM stock_movements WHERE product_id = ? AND COALESCE(size, '') = ? ORDER BY id DESC LIMIT 1"
-						).get(Number(id), size) as { s: number } | undefined);
+						).get(Number(id), size)) as { s: number } | undefined);
 			const cur =
 				kind === 'b'
-					? (q('SELECT stock s FROM bundles WHERE id = ?').get(Number(id)) as { s: number }).s
+					? ((await q('SELECT stock s FROM bundles WHERE id = ?').get(Number(id))) as { s: number })
+							.s
 					: size
 						? (
-								q('SELECT stock s FROM product_sizes WHERE product_id = ? AND label = ?').get(
-									Number(id),
-									size
-								) as { s: number }
+								(await q(
+									'SELECT stock s FROM product_sizes WHERE product_id = ? AND label = ?'
+								).get(Number(id), size)) as { s: number }
 							).s
-						: (q('SELECT stock s FROM products WHERE id = ?').get(Number(id)) as { s: number }).s;
+						: (
+								(await q('SELECT stock s FROM products WHERE id = ?').get(Number(id))) as {
+									s: number;
+								}
+							).s;
 			if (last && last.s !== cur)
 				bad(`mutasi terakhir ${key} (${last.s}) ≠ stok sekarang (${cur})`);
 		}
 		const sinceDemo = iso(wib('2026-11-17'));
 		if (
 			(
-				q(
+				(await q(
 					`SELECT COUNT(*) n FROM orders WHERE created_at >= ? AND total != subtotal - discount + shipping_cost`
-				).get(sinceDemo) as { n: number }
+				).get(sinceDemo)) as { n: number }
 			).n
 		)
 			bad('total pesanan ≠ subtotal − diskon + ongkir');
 		if (
 			(
-				q(
+				(await q(
 					`SELECT COUNT(*) n FROM orders o WHERE o.created_at >= ? AND o.subtotal != (SELECT COALESCE(SUM(subtotal),0) FROM order_items WHERE order_id = o.id)`
-				).get(sinceDemo) as { n: number }
+				).get(sinceDemo)) as { n: number }
 			).n
 		)
 			bad('subtotal pesanan ≠ jumlah item');
-		for (const v of q('SELECT id, code, used_count FROM vouchers').all() as {
+		for (const v of (await q('SELECT id, code, used_count FROM vouchers').all()) as {
 			id: number;
 			code: string;
 			used_count: number;
 		}[]) {
 			const n = (
-				q('SELECT COUNT(*) n FROM voucher_redemptions WHERE voucher_id = ?').get(v.id) as {
+				(await q('SELECT COUNT(*) n FROM voucher_redemptions WHERE voucher_id = ?').get(v.id)) as {
 					n: number;
 				}
 			).n;
@@ -2031,44 +2068,42 @@ async function main() {
 		}
 		if (
 			(
-				q(
+				(await q(
 					`SELECT COUNT(*) n FROM orders o WHERE o.created_at >= ? AND o.status IN ('diproses','dikirim','selesai') AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.order_id = o.id AND p.status = 'dikonfirmasi')`
-				).get(sinceDemo) as { n: number }
+				).get(sinceDemo)) as { n: number }
 			).n
 		)
 			bad('pesanan terbayar tanpa pembayaran terkonfirmasi');
 		if (
 			(
-				q(
+				(await q(
 					`SELECT COUNT(*) n FROM orders o JOIN shipments s ON s.order_id = o.id WHERE o.created_at >= ? AND o.status IN ('dikirim','selesai') AND s.tracking_number IS NULL`
-				).get(sinceDemo) as { n: number }
+				).get(sinceDemo)) as { n: number }
 			).n
 		)
 			bad('pesanan dikirim tanpa nomor resi');
-		if ((q('PRAGMA foreign_key_check').all() as unknown[]).length)
-			bad('foreign key tidak konsisten');
+		// (integritas FK dijaga MySQL saat insert; tidak ada PRAGMA foreign_key_check)
 
-		const stat = (sql: string) => (q(sql).get() as { n: number }).n;
+		const stat = async (sql: string) => ((await q(sql).get()) as { n: number }).n;
 		return {
 			products: created.size,
 			bundles: newBundleIds.length,
 			customersNew: newUsers.length,
 			customersBackfilled: sample.length,
-			orders: stat(`SELECT COUNT(*) n FROM orders WHERE created_at >= '${sinceDemo}'`),
-			byStatus: q(
+			orders: await stat(`SELECT COUNT(*) n FROM orders WHERE created_at >= '${sinceDemo}'`),
+			byStatus: (await q(
 				`SELECT status, COUNT(*) n FROM orders WHERE created_at >= '${sinceDemo}' GROUP BY status ORDER BY n DESC`
-			).all() as { status: string; n: number }[],
+			).all()) as { status: string; n: number }[],
 			reviews: reviewCount,
 			photos: photoCount,
 			vouchers: vouchers.length,
-			redemptions: stat('SELECT COUNT(*) n FROM voucher_redemptions'),
+			redemptions: await stat('SELECT COUNT(*) n FROM voucher_redemptions'),
 			wishes,
 			carts,
-			alerts: stat('SELECT COUNT(*) n FROM stock_subscriptions')
+			alerts: await stat('SELECT COUNT(*) n FROM stock_subscriptions')
 		};
 	});
 
-	const r = run();
 	console.log('\n✓ Data demo terisi.');
 	console.log(`  Produk baru: ${r.products} · paket bundling baru: ${r.bundles}`);
 	console.log(`  Pelanggan baru: ${r.customersNew} · alamat dilengkapi: ${r.customersBackfilled}`);
@@ -2080,7 +2115,6 @@ async function main() {
 	);
 	console.log(`  Favorit: ${r.wishes} · keranjang: ${r.carts} · pengingat stok: ${r.alerts}`);
 	console.log(`  Akun pelanggan contoh memakai password: ${PASSWORD}`);
-	sqlite.close();
 }
 
 main().catch((e) => {

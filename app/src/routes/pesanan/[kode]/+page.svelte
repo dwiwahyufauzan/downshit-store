@@ -54,7 +54,7 @@
 
 	function copyToClipboard(text: string, key: string) {
 		if (navigator.clipboard) {
-			navigator.clipboard.writeText(text);
+			void navigator.clipboard.writeText(text);
 			copied = key;
 			setTimeout(() => {
 				if (copied === key) copied = '';

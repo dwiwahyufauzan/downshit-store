@@ -12,25 +12,23 @@ export class SizeRuleError extends Error {}
  * Produk baru dengan ukuran: tiap ukuran dibuat dengan stok awalnya (mutasi "stok awal" per ukuran),
  * lalu `products.stock` = jumlah semua ukuran. Dipanggil di dalam transaksi pembuatan produk.
  */
-export function createInitialSizes(tx: Tx, productId: number, rows: SizeInput[], by: number) {
+export async function createInitialSizes(tx: Tx, productId: number, rows: SizeInput[], by: number) {
 	for (const r of rows) {
-		tx.insert(productSizes).values({ productId, label: r.label, stock: r.stock }).run();
+		await tx.insert(productSizes).values({ productId, label: r.label, stock: r.stock });
 		if (r.stock > 0) {
-			tx.insert(stockMovements)
-				.values({
-					productId,
-					size: r.label,
-					type: 'penyesuaian',
-					quantityChange: r.stock,
-					stockAfter: r.stock,
-					referenceType: 'manual',
-					note: INITIAL_STOCK_NOTE,
-					createdBy: by
-				})
-				.run();
+			await tx.insert(stockMovements).values({
+				productId,
+				size: r.label,
+				type: 'penyesuaian',
+				quantityChange: r.stock,
+				stockAfter: r.stock,
+				referenceType: 'manual',
+				note: INITIAL_STOCK_NOTE,
+				createdBy: by
+			});
 		}
 	}
-	syncProductTotal(tx, productId);
+	await syncProductTotal(tx, productId);
 }
 
 /**
@@ -39,16 +37,26 @@ export function createInitialSizes(tx: Tx, productId: number, rows: SizeInput[],
  * - Tambah: ukuran baru dengan stok awal; bila produk sebelumnya TANPA ukuran dan punya stok, stok lama
  *   dipindahkan ke ukuran (dicatat sebagai penyesuaian) sehingga total tetap = jumlah semua ukuran.
  */
-export function applySizeEdit(
+export async function applySizeEdit(
 	tx: Tx,
 	productId: number,
 	by: number,
 	add: SizeInput[],
 	remove: string[]
-): { added: number; removed: number } {
+): Promise<{ added: number; removed: number }> {
 	if (add.length === 0 && remove.length === 0) return { added: 0, removed: 0 };
 
-	const before = getSizes(tx, productId);
+	// Kunci produk dulu (mutex stok produk + ukuran, sama seperti stock.ts): ukuran & stok yang divalidasi di
+	// bawah ini tidak boleh berubah oleh pesanan/penyesuaian serentak sebelum perubahan ditulis
+	const [prod] = await tx
+		.select({ stock: products.stock })
+		.from(products)
+		.where(eq(products.id, productId))
+		.limit(1)
+		.for('update');
+	if (!prod) throw new SizeRuleError('Produk tidak ditemukan.');
+
+	const before = await getSizes(tx, productId);
 	const byLabel = new Map(before.map((s) => [s.label, s]));
 
 	for (const label of remove) {
@@ -66,62 +74,51 @@ export function applySizeEdit(
 		}
 	}
 
-	const prod = tx
-		.select({ stock: products.stock })
-		.from(products)
-		.where(eq(products.id, productId))
-		.get();
-	if (!prod) throw new SizeRuleError('Produk tidak ditemukan.');
-
 	for (const label of remove) {
-		tx.delete(productSizes)
-			.where(and(eq(productSizes.productId, productId), eq(productSizes.label, label)))
-			.run();
+		await tx
+			.delete(productSizes)
+			.where(and(eq(productSizes.productId, productId), eq(productSizes.label, label)));
 	}
 
 	// Konversi dari produk tanpa ukuran: stok lama pindah ke ukuran-ukuran baru
 	const converting = before.length === 0 && add.length > 0;
 	if (converting && prod.stock > 0) {
-		tx.insert(stockMovements)
-			.values({
-				productId,
-				type: 'penyesuaian',
-				quantityChange: -prod.stock,
-				stockAfter: 0,
-				referenceType: 'manual',
-				note: 'Dipindahkan ke stok per ukuran',
-				createdBy: by
-			})
-			.run();
+		await tx.insert(stockMovements).values({
+			productId,
+			type: 'penyesuaian',
+			quantityChange: -prod.stock,
+			stockAfter: 0,
+			referenceType: 'manual',
+			note: 'Dipindahkan ke stok per ukuran',
+			createdBy: by
+		});
 	}
 
 	for (const r of add) {
-		tx.insert(productSizes).values({ productId, label: r.label, stock: r.stock }).run();
+		await tx.insert(productSizes).values({ productId, label: r.label, stock: r.stock });
 		if (r.stock > 0) {
-			tx.insert(stockMovements)
-				.values({
-					productId,
-					size: r.label,
-					type: 'penyesuaian',
-					quantityChange: r.stock,
-					stockAfter: r.stock,
-					referenceType: 'manual',
-					note: converting ? 'Stok awal ukuran (konversi)' : 'Stok awal ukuran baru',
-					createdBy: by
-				})
-				.run();
+			await tx.insert(stockMovements).values({
+				productId,
+				size: r.label,
+				type: 'penyesuaian',
+				quantityChange: r.stock,
+				stockAfter: r.stock,
+				referenceType: 'manual',
+				note: converting ? 'Stok awal ukuran (konversi)' : 'Stok awal ukuran baru',
+				createdBy: by
+			});
 		}
 	}
 
 	// Total produk dihitung ulang; tanpa ukuran tersisa → stok 0 (semua ukuran yang dihapus bersaldo 0)
-	const remaining = getSizes(tx, productId);
+	const remaining = await getSizes(tx, productId);
 	if (remaining.length === 0) {
-		tx.update(products)
+		await tx
+			.update(products)
 			.set({ stock: 0, updatedAt: NOW_ISO })
-			.where(eq(products.id, productId))
-			.run();
+			.where(eq(products.id, productId));
 	} else {
-		syncProductTotal(tx, productId);
+		await syncProductTotal(tx, productId);
 	}
 	return { added: add.length, removed: remove.length };
 }

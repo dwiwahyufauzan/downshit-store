@@ -1,56 +1,58 @@
 #!/usr/bin/env bash
-# Pulihkan database (dan opsional uploads) dari arsip backup.sh.
-#   bash deploy/scripts/restore.sh <db-YYYYMMDD-HHMMSS.sqlite.gz> [uploads-YYYYMMDD-HHMMSS.tar.gz] [--yes]
+# Pulihkan database (dan opsional uploads) dari arsip backup.sh ke database di DATABASE_URL.
+#   bash deploy/scripts/restore.sh <db-YYYYMMDD-HHMMSS.sql.gz> [uploads-YYYYMMDD-HHMMSS.tar.gz] [--yes]
 #
 # HENTIKAN aplikasi dulu (sudo systemctl stop downshit). Skrip menolak jalan tanpa --yes.
-# Variabel: DOWNSHIT_BASE, ENV_FILE, DB_FILE, UPLOAD_DIR, BACKUP_DIR, SQLITE3
+# Seluruh tabel di database tujuan DIHAPUS lalu dimuat ulang dari dump (database & penggunanya tidak disentuh;
+# cukup hak tabel, tanpa DROP DATABASE). Kondisi sebelumnya disimpan dulu sebagai pre-restore-<stempel>.sql.gz.
+# Variabel: DOWNSHIT_BASE, ENV_FILE, DATABASE_URL (default: dari ENV_FILE), UPLOAD_DIR, BACKUP_DIR, MYSQL_BIN_DIR
+# Akun MySQL butuh hak penuh atas database tujuan (CREATE, DROP, INSERT, ...). Bila database belum ada, skrip mencoba
+# membuatnya (utf8mb4, utf8mb4_0900_as_cs); bila akun tidak berhak, buat dulu secara manual (lihat README).
+# Setelah restore dari backup lama, jalankan `npm run db:migrate` agar skema menyusul versi aplikasi terbaru.
 set -euo pipefail
 umask 077
 # shellcheck source=_common.sh
 . "$(dirname "$0")/_common.sh"
 
 YES=0; ARGS=()
-for a in "$@"; do [ "$a" = "--yes" ] && YES=1 || ARGS+=("$a"); done
+for a in "$@"; do if [ "$a" = "--yes" ]; then YES=1; else ARGS+=("$a"); fi; done
 DB_ARCHIVE="${ARGS[0]:-}"; UP_ARCHIVE="${ARGS[1]:-}"
-[ -n "$DB_ARCHIVE" ] || die "pemakaian: restore.sh <db-*.sqlite.gz> [uploads-*.tar.gz] --yes"
+[ -n "$DB_ARCHIVE" ] || die "pemakaian: restore.sh <db-*.sql.gz> [uploads-*.tar.gz] --yes"
 [ -f "$DB_ARCHIVE" ] || die "arsip tidak ditemukan: $DB_ARCHIVE"
 [ -z "$UP_ARCHIVE" ] || [ -f "$UP_ARCHIVE" ] || die "arsip uploads tidak ditemukan: $UP_ARCHIVE"
 
-DB_FILE="${DB_FILE:-$(env_get DATABASE_URL)}"
-DB_FILE="${DB_FILE:-$BASE/shared/data/downshit.db}"
+DATABASE_URL="${DATABASE_URL:-$(env_get DATABASE_URL)}"
 UPLOAD_DIR="${UPLOAD_DIR:-$(env_get UPLOAD_DIR)}"
 UPLOAD_DIR="${UPLOAD_DIR:-$BASE/shared/uploads}"
-BACKUP_DIR="${BACKUP_DIR:-$BASE/shared/backups}"
-SQLITE3="${SQLITE3:-sqlite3}"
-need "$SQLITE3" sqlite3
+BACKUP_DIR="${BACKUP_DIR:-$DEFAULT_BACKUP_DIR}"
+need gzip gzip
+db_init
+trap db_cleanup EXIT
 
-[ "$YES" = 1 ] || die "ini MENIMPA $DB_FILE. Pastikan aplikasi sudah dihentikan, lalu ulangi dengan --yes"
+[ "$YES" = 1 ] || die "ini MENIMPA seluruh isi database '$DB_NAME' di $DB_HOST:$DB_PORT. Pastikan aplikasi sudah dihentikan, lalu ulangi dengan --yes"
 
-mkdir -p "$BACKUP_DIR" "$(dirname "$DB_FILE")"
+mkdir -p "$BACKUP_DIR"
 STAMP=$(date +%Y%m%d-%H%M%S)
-NEW="$(dirname "$DB_FILE")/.restore-$STAMP.sqlite"
-trap 'rm -f "$NEW" "$NEW-wal" "$NEW-shm"' EXIT
-
 START=$(date +%s)
-# 1) bongkar & validasi SEBELUM menyentuh database yang berjalan
-gzip -t "$DB_ARCHIVE" || die "arsip rusak (gzip -t gagal)"
-gunzip -c "$DB_ARCHIVE" > "$NEW"
-[ "$("$SQLITE3" "$NEW" 'PRAGMA integrity_check;')" = "ok" ] || die "integrity_check arsip GAGAL; database tidak diubah"
-[ "$("$SQLITE3" "$NEW" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('users','orders','products');")" = "3" ] \
-  || die "arsip bukan database Downshit; database tidak diubah"
 
-# 2) amankan kondisi sekarang (jaga-jaga)
-if [ -f "$DB_FILE" ]; then
-  SAFE="$BACKUP_DIR/pre-restore-$STAMP.sqlite"
-  "$SQLITE3" "$DB_FILE" ".timeout 10000" ".backup '$SAFE'"
+# 1) validasi arsip SEBELUM menyentuh database yang berjalan
+check_dump_archive "$DB_ARCHIVE"
+
+# 2) pastikan database ada; amankan kondisi sekarang (jaga-jaga)
+if ! db_exists "$DB_NAME"; then
+  log "database '$DB_NAME' belum ada -> membuat (utf8mb4, $DB_COLLATION)"
+  dbq "" "create database \`$DB_NAME\` character set utf8mb4 collate $DB_COLLATION" \
+    || die "tidak bisa membuat database '$DB_NAME'; buat manual lalu ulangi (lihat README)"
+elif [ "$(db_table_count "$DB_NAME")" != "0" ]; then
+  SAFE="$BACKUP_DIR/pre-restore-$STAMP.sql.gz"
+  dbdump_gz "$DB_NAME" "$SAFE" || { rm -f "$SAFE"; die "gagal menyimpan kondisi sekarang; database tidak diubah"; }
   chmod 600 "$SAFE"
   log "kondisi sebelum restore disimpan: $SAFE"
 fi
 
-# 3) tukar berkas. -wal/-shm lama WAJIB dihapus: bila tertinggal, SQLite menerapkannya ke database hasil restore.
-mv -f "$NEW" "$DB_FILE"
-rm -f "$DB_FILE-wal" "$DB_FILE-shm"
-chmod 600 "$DB_FILE"
+# 3) kosongkan tabel lama lalu muat dump (dump memakai DROP TABLE IF EXISTS + CREATE TABLE per tabel)
+db_drop_all_tables "$DB_NAME"
+gzip -dc "$DB_ARCHIVE" | dbload "$DB_NAME"
 
 # 4) uploads (opsional)
 if [ -n "$UP_ARCHIVE" ]; then
@@ -59,6 +61,7 @@ if [ -n "$UP_ARCHIVE" ]; then
 fi
 
 # 5) verifikasi
-"$SQLITE3" "$DB_FILE" 'PRAGMA foreign_key_check;' | head -5 | grep -q . && die "foreign_key_check menemukan data yatim" || true
-for t in $CORE_TABLES; do printf '%-24s %s\n' "$t" "$("$SQLITE3" "$DB_FILE" "SELECT count(*) FROM $t;")"; done
-log "RESTORE SELESAI dalam $(( $(date +%s) - START )) detik. Cek kepemilikan berkas (chown -R downshit:downshit), lalu: sudo systemctl start downshit"
+BAD=$(db_bad_collation "$DB_NAME")
+[ "$BAD" = "0" ] || die "$BAD tabel BUKAN $DB_COLLATION setelah restore (arsip dari database ber-collation lain?)"
+for t in $CORE_TABLES; do printf '%-24s %s\n' "$t" "$(dbq "$DB_NAME" "select count(*) from \`$t\`")"; done
+log "RESTORE SELESAI dalam $(( $(date +%s) - START )) detik. Bila arsip lebih lama dari rilis aplikasi: npm run db:migrate. Cek kepemilikan berkas (chown -R downshit:downshit), lalu: sudo systemctl start downshit"

@@ -71,32 +71,28 @@ export default defineConfig(({ mode }) => {
 		],
 		test: {
 			expect: { requireAssertions: true },
-			// unit = logika murni; integration = tes yang memakai DB SQLite sementara (nama *.int.test.ts atau
-			// integration*.test.ts). `npm test` / `npm run test:all` menjalankan keduanya.
+			// Semua tes ada di tests/: unit/ = logika murni; component/ = komponen Svelte (happy-dom); integration/ = tes yang
+			// memakai database MySQL sementara. tests/setup/ = global setup; tests/helpers/ = fixture & generator data.
+			// `npm test` / `npm run test:all` menjalankan ketiganya.
 			projects: [
 				{
 					extends: './vite.config.ts',
 					test: {
 						name: 'unit',
 						environment: 'node',
-						globalSetup: ['tests/global-setup.ts'],
-						setupFiles: ['tests/setup.ts'],
-						include: ['src/**/*.{test,spec}.{js,ts}', 'deploy/**/*.test.ts'],
-						exclude: [
-							'src/**/*.svelte.{test,spec}.{js,ts}',
-							'src/**/*.int.test.ts',
-							'src/**/integration*.test.ts'
-						]
+						globalSetup: ['tests/setup/global-setup.ts'],
+						setupFiles: ['tests/setup/setup.ts'],
+						include: ['tests/unit/**/*.test.ts']
 					}
 				},
 				{
-					// Komponen Svelte di DOM tiruan (happy-dom): `*.svelte.test.ts`
+					// Komponen Svelte di DOM tiruan (happy-dom): tests/component/*.svelte.test.ts
 					extends: './vite.config.ts',
 					resolve: { conditions: ['browser'] },
 					test: {
 						name: 'component',
 						environment: 'happy-dom',
-						include: ['src/**/*.svelte.test.ts']
+						include: ['tests/component/**/*.svelte.test.ts']
 					}
 				},
 				{
@@ -104,9 +100,9 @@ export default defineConfig(({ mode }) => {
 					test: {
 						name: 'integration',
 						environment: 'node',
-						globalSetup: ['tests/global-setup.ts'],
-						setupFiles: ['tests/setup.ts'],
-						include: ['src/**/*.int.test.ts', 'src/**/integration*.test.ts'],
+						globalSetup: ['tests/setup/global-setup.ts'],
+						setupFiles: ['tests/setup/setup.ts'],
+						include: ['tests/integration/**/*.test.ts'],
 						fileParallelism: false,
 						testTimeout: 30_000
 					}

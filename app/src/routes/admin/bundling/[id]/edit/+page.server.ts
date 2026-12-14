@@ -106,14 +106,14 @@ export const actions = {
 
 		const d = parsed.data;
 
-		const existingIds = db
-			.select({ productId: bundleItems.productId })
-			.from(bundleItems)
-			.where(eq(bundleItems.bundleId, id))
-			.all()
-			.map((r) => r.productId);
+		const existingIds = (
+			await db
+				.select({ productId: bundleItems.productId })
+				.from(bundleItems)
+				.where(eq(bundleItems.bundleId, id))
+		).map((r) => r.productId);
 
-		const bad = checkBundleComponents(
+		const bad = await checkBundleComponents(
 			db,
 			d.items.map((i) => i.productId),
 			existingIds
@@ -141,15 +141,23 @@ export const actions = {
 
 		try {
 			// Atomik: ubah paket + ganti komponen (stok/kuota TIDAK disentuh, BR-19)
-			await transact((tx) => {
-				const again = checkBundleComponents(
+			await transact(async (tx) => {
+				// Kunci baris paket dulu (urutan sama dengan pesanan: paket → produk), lalu komponen (urut id) di bawah
+				await tx
+					.select({ id: bundles.id })
+					.from(bundles)
+					.where(eq(bundles.id, id))
+					.limit(1)
+					.for('update');
+				const again = await checkBundleComponents(
 					tx,
 					d.items.map((i) => i.productId),
 					existingIds
 				);
 				if (again) throw new BundleRuleError(again);
 
-				tx.update(bundles)
+				await tx
+					.update(bundles)
 					.set({
 						name: d.name,
 						description: d.description ?? null,
@@ -157,21 +165,18 @@ export const actions = {
 						imageUrl: newImageUrl,
 						isActive: d.isActive
 					})
-					.where(eq(bundles.id, id))
-					.run();
+					.where(eq(bundles.id, id));
 
-				tx.delete(bundleItems).where(eq(bundleItems.bundleId, id)).run();
-				tx.insert(bundleItems)
-					.values(
-						d.items.map((it) => ({
-							bundleId: id,
-							productId: it.productId,
-							quantity: it.quantity
-						}))
-					)
-					.run();
+				await tx.delete(bundleItems).where(eq(bundleItems.bundleId, id));
+				await tx.insert(bundleItems).values(
+					d.items.map((it) => ({
+						bundleId: id,
+						productId: it.productId,
+						quantity: it.quantity
+					}))
+				);
 
-				logActivity(
+				await logActivity(
 					admin.id,
 					'bundle.update',
 					'bundle',

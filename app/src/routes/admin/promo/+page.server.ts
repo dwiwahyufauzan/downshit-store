@@ -1,5 +1,5 @@
 import { fail } from '@sveltejs/kit';
-import { and, asc, desc, eq, isNull, notInArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm';
 import { db, transact } from '#lib/server/db';
 import { bundleItems, bundles, categories, productPromos, products } from '#lib/server/db/schema';
 import { requireRole } from '#lib/server/guards';
@@ -27,20 +27,20 @@ const statusOf = (
 };
 
 /** Produk yang isi paket bundling (belum dihapus): tidak boleh dipromo. */
-const inBundleIds = () =>
-	db
-		.selectDistinct({ id: bundleItems.productId })
-		.from(bundleItems)
-		.innerJoin(bundles, eq(bundles.id, bundleItems.bundleId))
-		.where(isNull(bundles.deletedAt))
-		.all()
-		.map((r) => r.id);
+const inBundleIds = async () =>
+	(
+		await db
+			.selectDistinct({ id: bundleItems.productId })
+			.from(bundleItems)
+			.innerJoin(bundles, eq(bundles.id, bundleItems.bundleId))
+			.where(isNull(bundles.deletedAt))
+	).map((r) => r.id);
 
 export const load: PageServerLoad = async ({ locals, url }) => {
 	requireRole(locals, 'admin');
 	const now = new Date();
 
-	const rows = db
+	const rows = await db
 		.select({
 			promo: productPromos,
 			name: products.name,
@@ -49,8 +49,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 		})
 		.from(productPromos)
 		.innerJoin(products, eq(products.id, productPromos.productId))
-		.orderBy(desc(productPromos.id))
-		.all();
+		.orderBy(desc(productPromos.id));
 	const promos = rows.map(({ promo, name, price, slug }) => ({
 		...promo,
 		productName: name,
@@ -61,10 +60,10 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	}));
 
 	// Pilihan produk: aktif, belum dihapus, belum punya promo, dan BUKAN isi paket bundling
-	const bundled = inBundleIds();
+	const bundled = await inBundleIds();
 	const promoted = rows.map((r) => r.promo.productId);
 	const blocked = [...new Set([...bundled, ...promoted])];
-	const eligible = db
+	const eligible = await db
 		.select({
 			id: products.id,
 			name: products.name,
@@ -82,8 +81,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 				blocked.length ? notInArray(products.id, blocked) : undefined
 			)
 		)
-		.orderBy(asc(products.name))
-		.all();
+		.orderBy(asc(products.name));
 
 	const editId = idParam(url.searchParams.get('ubah') ?? undefined);
 	return {
@@ -161,24 +159,30 @@ export const actions: Actions = {
 		};
 
 		/** Alasan satu produk tidak bisa dipromo dengan nilai ini (null = boleh). */
-		const blocker = (
+		const blocker = async (
 			tx: Parameters<Parameters<typeof transact>[0]>[0],
 			productId: number,
 			isNew: boolean
 		) => {
-			const prod = tx.select().from(products).where(eq(products.id, productId)).get();
+			// kunci baris produk: pengecekan lalu penulisan promo atas produk yang sama (dua admin serentak) terserialisasi
+			const [prod] = await tx
+				.select()
+				.from(products)
+				.where(eq(products.id, productId))
+				.limit(1)
+				.for('update');
 			if (!prod || prod.deletedAt || (isNew && !prod.isActive))
 				return 'produk tidak ditemukan atau tidak aktif';
 			if (isNew) {
-				const dup = tx
+				const [dup] = await tx
 					.select({ id: productPromos.id })
 					.from(productPromos)
 					.where(eq(productPromos.productId, productId))
-					.get();
+					.limit(1);
 				if (dup) return 'sudah ada di daftar promo (ubah promonya)';
 			}
 			// Produk isi paket bundling tidak boleh dipromo (harga paket harus konsisten dengan harga normal isinya)
-			const inBundles = bundlesContaining(tx, productId);
+			const inBundles = await bundlesContaining(tx, productId);
 			if (inBundles.length > 0) return `menjadi isi paket bundling (${inBundles.join(', ')})`;
 			// harga promo harus benar-benar lebih murah dan tidak di bawah batas minimal
 			if (promoPriceOf(prod.price, values) === null) {
@@ -190,26 +194,30 @@ export const actions: Actions = {
 			return null;
 		};
 
-		const result = await transact((tx): { problem: Problem; created: number } => {
+		const result = await transact(async (tx): Promise<{ problem: Problem; created: number }> => {
 			if (id) {
-				const cur = tx.select().from(productPromos).where(eq(productPromos.id, id)).get();
+				const [cur] = await tx
+					.select()
+					.from(productPromos)
+					.where(eq(productPromos.id, id))
+					.limit(1);
 				if (!cur) return { problem: 'NOT_FOUND', created: 0 };
-				const why = blocker(tx, cur.productId, false);
+				const why = await blocker(tx, cur.productId, false);
 				if (why)
 					return {
 						problem: { field: 'value', message: `Promo tidak bisa disimpan: ${why}.` },
 						created: 0
 					};
-				const prod = tx
+				const [prod] = await tx
 					.select({ name: products.name })
 					.from(products)
 					.where(eq(products.id, cur.productId))
-					.get();
-				tx.update(productPromos)
+					.limit(1);
+				await tx
+					.update(productPromos)
 					.set({ ...values, updatedAt: new Date().toISOString() })
-					.where(eq(productPromos.id, id))
-					.run();
-				logActivity(
+					.where(eq(productPromos.id, id));
+				await logActivity(
 					admin.id,
 					'promo.update',
 					'product',
@@ -222,14 +230,22 @@ export const actions: Actions = {
 
 			// periksa SEMUA produk dulu; satu saja bermasalah → tidak ada yang disimpan
 			const problems: string[] = [];
+			// kunci semua baris produk sekaligus menurut id menaik (tekan deadlock); pesan galat tetap menurut urutan pilihan
+			await tx
+				.select({ id: products.id })
+				.from(products)
+				.where(inArray(products.id, productIds))
+				.orderBy(asc(products.id))
+				.for('update');
 			for (const pid of productIds) {
-				const why = blocker(tx, pid, true);
+				const why = await blocker(tx, pid, true);
 				if (why) {
-					const name = tx
+					const [row] = await tx
 						.select({ name: products.name })
 						.from(products)
 						.where(eq(products.id, pid))
-						.get()?.name;
+						.limit(1);
+					const name = row?.name;
 					problems.push(`${name ?? `Produk #${pid}`}: ${why}`);
 				}
 			}
@@ -237,15 +253,21 @@ export const actions: Actions = {
 				return { problem: { field: 'productId', message: problems.join(' · ') }, created: 0 };
 			}
 			for (const pid of productIds) {
-				tx.insert(productPromos)
-					.values({ productId: pid, ...values })
-					.run();
-				const name = tx
+				// uq_product_promo_product menjaga satu promo per produk; kunci baris produk di atas sudah menyerialkan pembuatan serentak
+				await tx.insert(productPromos).values({ productId: pid, ...values });
+				const [row] = await tx
 					.select({ name: products.name })
 					.from(products)
 					.where(eq(products.id, pid))
-					.get()?.name;
-				logActivity(admin.id, 'promo.create', 'product', pid, `Promo ${name ?? ''} dibuat`, tx);
+					.limit(1);
+				await logActivity(
+					admin.id,
+					'promo.create',
+					'product',
+					pid,
+					`Promo ${row?.name ?? ''} dibuat`,
+					tx
+				);
 			}
 			return { problem: null, created: productIds.length };
 		});
@@ -266,18 +288,18 @@ export const actions: Actions = {
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID promo tidak valid.' });
 		const active = fd.get('active') === '1';
-		const row = db
+		const [row] = await db
 			.select({ promo: productPromos, name: products.name })
 			.from(productPromos)
 			.innerJoin(products, eq(products.id, productPromos.productId))
 			.where(eq(productPromos.id, id))
-			.get();
+			.limit(1);
 		if (!row) return fail(404, { message: 'Promo tidak ditemukan.' });
-		db.update(productPromos)
+		await db
+			.update(productPromos)
 			.set({ isActive: active, updatedAt: new Date().toISOString() })
-			.where(eq(productPromos.id, id))
-			.run();
-		logActivity(
+			.where(eq(productPromos.id, id));
+		await logActivity(
 			admin.id,
 			'promo.update',
 			'product',
@@ -292,15 +314,15 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID promo tidak valid.' });
-		const row = db
+		const [row] = await db
 			.select({ promo: productPromos, name: products.name })
 			.from(productPromos)
 			.innerJoin(products, eq(products.id, productPromos.productId))
 			.where(eq(productPromos.id, id))
-			.get();
+			.limit(1);
 		if (!row) return fail(404, { message: 'Promo tidak ditemukan.' });
-		db.delete(productPromos).where(eq(productPromos.id, id)).run();
-		logActivity(
+		await db.delete(productPromos).where(eq(productPromos.id, id));
+		await logActivity(
 			admin.id,
 			'promo.delete',
 			'product',

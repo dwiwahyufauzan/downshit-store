@@ -98,11 +98,11 @@ export const load = async ({ locals }) => {
 		)
 		.orderBy(desc(productPromos.id))
 		.limit(24);
-	const promoProducts = attachPromos(db, promoCandidates)
+	const promoProducts = (await attachPromos(db, promoCandidates))
 		.filter((p) => p.promoPrice !== null)
 		.slice(0, 8);
 
-	const stats = getProductStats(latestProducts.map((p) => p.id));
+	const stats = await getProductStats(latestProducts.map((p) => p.id));
 
 	const allCategories = await db
 		.select({
@@ -124,7 +124,7 @@ export const load = async ({ locals }) => {
 		.orderBy(categories.name);
 
 	return {
-		products: attachPromos(db, latestProducts).map((p) => ({
+		products: (await attachPromos(db, latestProducts)).map((p) => ({
 			...p,
 			rating: stats.get(p.id)?.rating ?? null,
 			reviewCount: stats.get(p.id)?.reviewCount ?? 0
@@ -133,6 +133,6 @@ export const load = async ({ locals }) => {
 		bundles: bundlesWithDetails,
 		categories: allCategories,
 		// banner promo: voucher aktif yang ditandai admin; pelanggan yang jatahnya habis tidak melihatnya
-		promos: listHomeVouchers(db, locals.user?.role === 'konsumen' ? locals.user.id : null)
+		promos: await listHomeVouchers(db, locals.user?.role === 'konsumen' ? locals.user.id : null)
 	};
 };

@@ -12,6 +12,8 @@
 	import { formatRupiah } from '#lib/utils/format';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Clock from '@lucide/svelte/icons/clock';
+	import House from '@lucide/svelte/icons/house';
+	import MapPinPlus from '@lucide/svelte/icons/map-pin-plus';
 	import type { PageProps } from './$types';
 
 	let { data, form }: PageProps = $props();
@@ -147,37 +149,32 @@
 						<legend class="label">Alamat pengiriman</legend>
 
 						{#if data.defaultAddress}
-							<div class="mt-2 grid gap-3 sm:grid-cols-2">
-								<label
-									class="flex cursor-pointer items-start gap-3 border p-4 text-sm {addressMode ===
-									'profil'
-										? 'border-ink'
-										: 'border-line'}"
-								>
-									<input
-										type="radio"
-										name="addressMode"
-										value="profil"
-										bind:group={addressMode}
-										class="mt-0.5"
-									/>
-									<span class="font-bold">Pakai alamat default profil</span>
-								</label>
-								<label
-									class="flex cursor-pointer items-start gap-3 border p-4 text-sm {addressMode ===
-									'baru'
-										? 'border-ink'
-										: 'border-line'}"
-								>
-									<input
-										type="radio"
-										name="addressMode"
-										value="baru"
-										bind:group={addressMode}
-										class="mt-0.5"
-									/>
-									<span class="font-bold">Masukkan alamat baru</span>
-								</label>
+							<div class="mt-2 grid gap-px border border-line bg-line sm:grid-cols-2">
+								{#each [{ value: 'profil', label: 'Pakai alamat default', hint: 'Dari profil Anda', Icon: House }, { value: 'baru', label: 'Alamat baru', hint: 'Isi alamat lain', Icon: MapPinPlus }] as o (o.value)}
+									<label
+										class="flex cursor-pointer items-center gap-3 p-4 text-sm transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ink {addressMode ===
+										o.value
+											? 'bg-ink text-paper'
+											: 'bg-paper hover:bg-mist/50'}"
+									>
+										<input
+											type="radio"
+											name="addressMode"
+											value={o.value}
+											bind:group={addressMode}
+											class="sr-only"
+										/>
+										<o.Icon size={18} class="shrink-0" />
+										<span class="min-w-0">
+											<span class="block font-bold tracking-[0.04em] uppercase">{o.label}</span>
+											<span
+												class="mt-0.5 block text-xs {addressMode === o.value
+													? 'text-paper/80'
+													: 'text-smoke'}">{o.hint}</span
+											>
+										</span>
+									</label>
+								{/each}
 							</div>
 							{#if form?.errors?.addressMode}
 								<p class="field-error">{form.errors.addressMode[0]}</p>

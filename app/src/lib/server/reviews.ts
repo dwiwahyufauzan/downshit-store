@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray } from 'drizzle-orm';
 import { db, transact, type Tx } from './db';
+import { dbErrno } from './db/retry';
 import {
 	orderItemComponents,
 	orderItems,
@@ -24,15 +25,14 @@ export const REVIEW_MAX_PHOTOS = 3;
 export type ReviewPhoto = { url: string; thumbUrl: string };
 
 /** Foto ulasan per id ulasan (urut sesuai unggahan). */
-export function photosOf(ex: Exec, reviewIds: number[]): Map<number, ReviewPhoto[]> {
+export async function photosOf(ex: Exec, reviewIds: number[]): Promise<Map<number, ReviewPhoto[]>> {
 	const out = new Map<number, ReviewPhoto[]>();
 	if (reviewIds.length === 0) return out;
-	for (const r of ex
+	for (const r of await ex
 		.select()
 		.from(reviewImages)
 		.where(inArray(reviewImages.reviewId, reviewIds))
-		.orderBy(asc(reviewImages.sortOrder), asc(reviewImages.id))
-		.all()) {
+		.orderBy(asc(reviewImages.sortOrder), asc(reviewImages.id))) {
 		const list = out.get(r.reviewId) ?? [];
 		list.push({ url: r.imageUrl, thumbUrl: thumbOf(r.imageUrl) ?? r.imageUrl });
 		out.set(r.reviewId, list);
@@ -54,8 +54,8 @@ export type ReviewableProduct = {
 };
 
 /** Produk dalam satu pesanan (produk langsung + komponen bundling), unik per produk. */
-export function orderProducts(ex: Exec, orderId: number) {
-	const direct = ex
+export async function orderProducts(ex: Exec, orderId: number) {
+	const direct = await ex
 		.select({
 			productId: products.id,
 			name: products.name,
@@ -64,9 +64,8 @@ export function orderProducts(ex: Exec, orderId: number) {
 		})
 		.from(orderItems)
 		.innerJoin(products, eq(products.id, orderItems.productId))
-		.where(and(eq(orderItems.orderId, orderId), eq(orderItems.itemType, 'product')))
-		.all();
-	const comps = ex
+		.where(and(eq(orderItems.orderId, orderId), eq(orderItems.itemType, 'product')));
+	const comps = await ex
 		.select({
 			productId: products.id,
 			name: products.name,
@@ -76,34 +75,33 @@ export function orderProducts(ex: Exec, orderId: number) {
 		.from(orderItemComponents)
 		.innerJoin(orderItems, eq(orderItems.id, orderItemComponents.orderItemId))
 		.innerJoin(products, eq(products.id, orderItemComponents.productId))
-		.where(eq(orderItems.orderId, orderId))
-		.all();
+		.where(eq(orderItems.orderId, orderId));
 	const seen = new Map<number, (typeof direct)[number]>();
 	for (const p of [...direct, ...comps]) if (!seen.has(p.productId)) seen.set(p.productId, p);
 	return [...seen.values()];
 }
 
 /** Produk pada pesanan + ulasan yang sudah ditulis pembeli (null = belum). */
-export function getOrderReviewables(ex: Exec, orderId: number): ReviewableProduct[] {
+export async function getOrderReviewables(ex: Exec, orderId: number): Promise<ReviewableProduct[]> {
 	const mine = new Map(
-		ex
-			.select({
-				id: reviews.id,
-				productId: reviews.productId,
-				rating: reviews.rating,
-				comment: reviews.comment,
-				createdAt: reviews.createdAt
-			})
-			.from(reviews)
-			.where(eq(reviews.orderId, orderId))
-			.all()
-			.map((r) => [r.productId, r])
+		(
+			await ex
+				.select({
+					id: reviews.id,
+					productId: reviews.productId,
+					rating: reviews.rating,
+					comment: reviews.comment,
+					createdAt: reviews.createdAt
+				})
+				.from(reviews)
+				.where(eq(reviews.orderId, orderId))
+		).map((r) => [r.productId, r])
 	);
-	const photos = photosOf(
+	const photos = await photosOf(
 		ex,
 		[...mine.values()].map((r) => r.id)
 	);
-	return orderProducts(ex, orderId).map((p) => {
+	return (await orderProducts(ex, orderId)).map((p) => {
 		const r = mine.get(p.productId);
 		return {
 			...p,
@@ -145,31 +143,46 @@ export async function createReview(input: {
 		throw new ReviewError(`Ulasan maksimal ${REVIEW_MAX_COMMENT} karakter.`);
 	}
 
-	return transact((tx) => {
-		const order = tx.select().from(orders).where(eq(orders.code, orderCode)).get();
+	return transact(async (tx) => {
+		// Kunci baris pesanan: dua ulasan serentak untuk pesanan yang sama berjalan satu per satu, jadi cek
+		// "sudah diulas" tidak bisa disalip (indeks unik uq_review_order_product tetap jadi pengaman akhir)
+		const [order] = await tx
+			.select()
+			.from(orders)
+			.where(eq(orders.code, orderCode))
+			.limit(1)
+			.for('update');
 		if (!order || order.userId !== userId) throw new ReviewError('Pesanan tidak ditemukan.');
 		if (order.status !== 'selesai') {
 			throw new ReviewError('Ulasan hanya bisa ditulis setelah pesanan selesai.');
 		}
-		const prod = orderProducts(tx, order.id).find((p) => p.productId === productId);
+		const prod = (await orderProducts(tx, order.id)).find((p) => p.productId === productId);
 		if (!prod) throw new ReviewError('Produk ini tidak ada di pesanan tersebut.');
 
-		const exists = tx
+		const [exists] = await tx
 			.select({ id: reviews.id })
 			.from(reviews)
 			.where(and(eq(reviews.orderId, order.id), eq(reviews.productId, productId)))
-			.get();
+			.limit(1);
 		if (exists) throw new ReviewError('Kamu sudah mengulas produk ini untuk pesanan ini.');
 
-		const row = tx
-			.insert(reviews)
-			.values({ productId, userId, orderId: order.id, rating, comment: comment || null })
-			.returning({ id: reviews.id })
-			.get();
-		images.forEach((imageUrl, i) =>
-			tx.insert(reviewImages).values({ reviewId: row.id, imageUrl, sortOrder: i }).run()
-		);
-		logActivity(
+		let reviewId: number;
+		try {
+			const [res] = await tx
+				.insert(reviews)
+				.values({ productId, userId, orderId: order.id, rating, comment: comment || null });
+			reviewId = res.insertId;
+		} catch (e) {
+			if (dbErrno(e) === 1062)
+				throw new ReviewError('Kamu sudah mengulas produk ini untuk pesanan ini.');
+			throw e;
+		}
+		if (images.length > 0) {
+			await tx
+				.insert(reviewImages)
+				.values(images.map((imageUrl, i) => ({ reviewId, imageUrl, sortOrder: i })));
+		}
+		await logActivity(
 			userId,
 			'review.create',
 			'product',
@@ -177,7 +190,7 @@ export async function createReview(input: {
 			`Ulasan ${rating} bintang untuk ${prod.name} (pesanan ${order.code})`,
 			tx
 		);
-		return { id: row.id, productName: prod.name };
+		return { id: reviewId, productName: prod.name };
 	});
 }
 
@@ -189,24 +202,23 @@ export type ReviewSummary = {
 };
 
 /** Ringkasan rating produk (hanya ulasan yang tampil). */
-export function getReviewSummary(ex: Exec, productId: number): ReviewSummary {
-	const rows = ex
-		.select({ rating: reviews.rating, n: sql<number>`COUNT(*)` })
+export async function getReviewSummary(ex: Exec, productId: number): Promise<ReviewSummary> {
+	const rows = await ex
+		.select({ rating: reviews.rating, n: count() })
 		.from(reviews)
 		.where(and(eq(reviews.productId, productId), eq(reviews.isVisible, true)))
-		.groupBy(reviews.rating)
-		.all();
+		.groupBy(reviews.rating);
 	const dist: ReviewSummary['dist'] = [0, 0, 0, 0, 0];
 	let sum = 0;
-	let count = 0;
+	let total = 0;
 	for (const r of rows) {
 		if (r.rating >= 1 && r.rating <= 5) {
 			dist[r.rating - 1] = r.n;
 			sum += r.rating * r.n;
-			count += r.n;
+			total += r.n;
 		}
 	}
-	return { count, avg: count > 0 ? Math.round((sum / count) * 10) / 10 : null, dist };
+	return { count: total, avg: total > 0 ? Math.round((sum / total) * 10) / 10 : null, dist };
 }
 
 /** "Budi Santoso" → "Budi S." (nama tidak ditampilkan penuh demi privasi). */
@@ -217,8 +229,8 @@ export function maskName(name: string): string {
 	return `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.`;
 }
 
-export function listReviews(ex: Exec, productId: number, limit: number, offset = 0) {
-	const rows = ex
+export async function listReviews(ex: Exec, productId: number, limit: number, offset = 0) {
+	const rows = await ex
 		.select({
 			id: reviews.id,
 			rating: reviews.rating,
@@ -231,9 +243,8 @@ export function listReviews(ex: Exec, productId: number, limit: number, offset =
 		.where(and(eq(reviews.productId, productId), eq(reviews.isVisible, true)))
 		.orderBy(desc(reviews.createdAt), desc(reviews.id))
 		.limit(limit)
-		.offset(offset)
-		.all();
-	const photos = photosOf(
+		.offset(offset);
+	const photos = await photosOf(
 		ex,
 		rows.map((r) => r.id)
 	);

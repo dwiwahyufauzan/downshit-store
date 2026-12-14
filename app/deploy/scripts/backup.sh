@@ -1,51 +1,50 @@
 #!/usr/bin/env bash
-# Backup SQLite (konsisten walau aplikasi sedang menulis) + folder uploads. Retensi default 14 hari.
+# Backup MySQL (dump logis konsisten walau aplikasi sedang menulis) + folder uploads. Retensi default 14 hari.
 #   bash deploy/scripts/backup.sh
-# Variabel (opsional): DOWNSHIT_BASE, ENV_FILE, DB_FILE, UPLOAD_DIR, BACKUP_DIR, KEEP_DAYS, SQLITE3,
+# Variabel (opsional): DOWNSHIT_BASE, ENV_FILE, DATABASE_URL (default: dari ENV_FILE), UPLOAD_DIR, BACKUP_DIR, KEEP_DAYS,
+#   MYSQL_BIN_DIR (folder mysql/mysqldump bila tidak ada di PATH),
 #   OFFSITE_RCLONE_REMOTE (salin juga ke luar server via rclone, lihat offsite.sh),
 #   BACKUP_HEARTBEAT_URL (ping healthchecks.io HANYA bila backup + offsite sukses)
 #
-# Mengapa bukan `cp downshit.db`? Mode WAL menyimpan data terbaru di berkas -wal; menyalin berkas utama saja
-# bisa menghasilkan salinan rusak/usang. `sqlite3 .backup` memakai API backup SQLite (snapshot konsisten).
+# Database = mysqldump --single-transaction (snapshot InnoDB konsisten tanpa mengunci tabel) --routines --triggers
+# --default-character-set=utf8mb4 --set-gtid-purged=OFF, di-gzip. Kredensial lewat berkas opsi sementara (chmod 600),
+# TIDAK pernah di argumen proses. Akun MySQL cukup: SELECT, SHOW VIEW, TRIGGER, LOCK TABLES pada database aplikasi.
+# Arsip: db-<stempel>.sql.gz (+ uploads-<stempel>.tar.gz). Pulihkan dengan restore.sh.
 set -euo pipefail
 umask 077
 # shellcheck source=_common.sh
 . "$(dirname "$0")/_common.sh"
 
-DB_FILE="${DB_FILE:-$(env_get DATABASE_URL)}"
-DB_FILE="${DB_FILE:-$BASE/shared/data/downshit.db}"
+DATABASE_URL="${DATABASE_URL:-$(env_get DATABASE_URL)}"
 UPLOAD_DIR="${UPLOAD_DIR:-$(env_get UPLOAD_DIR)}"
 UPLOAD_DIR="${UPLOAD_DIR:-$BASE/shared/uploads}"
-BACKUP_DIR="${BACKUP_DIR:-$BASE/shared/backups}"
+BACKUP_DIR="${BACKUP_DIR:-$DEFAULT_BACKUP_DIR}"
 KEEP_DAYS="${KEEP_DAYS:-14}"
-SQLITE3="${SQLITE3:-sqlite3}"
 
-need "$SQLITE3" sqlite3
 need gzip gzip
 need tar tar
-[ -f "$DB_FILE" ] || die "database tidak ditemukan: $DB_FILE"
+db_init
 mkdir -p "$BACKUP_DIR"
 
 STAMP=$(date +%Y%m%d-%H%M%S)
-DB_OUT="$BACKUP_DIR/db-$STAMP.sqlite.gz"
+DB_OUT="$BACKUP_DIR/db-$STAMP.sql.gz"
 UP_OUT="$BACKUP_DIR/uploads-$STAMP.tar.gz"
-TMP="$BACKUP_DIR/.db-$STAMP.sqlite.tmp"
+TMP="$BACKUP_DIR/.db-$STAMP.sql.gz.tmp"
 
 cleanup() {
   rc=$?
-  rm -f "$TMP" "$TMP-wal" "$TMP-shm"
+  rm -f "$TMP"; db_cleanup
   if [ $rc -ne 0 ]; then rm -f "$DB_OUT" "$UP_OUT"; echo "[$(date '+%F %T')] BACKUP GAGAL (kode $rc)" >&2; fi
   exit $rc
 }
 trap cleanup EXIT
 
-# 1) database: snapshot konsisten via API backup (menunggu kunci tulis maks. 10 dtk)
-"$SQLITE3" "$DB_FILE" ".timeout 10000" ".backup '$TMP'"
-[ "$("$SQLITE3" "$TMP" 'PRAGMA integrity_check;')" = "ok" ] || die "integrity_check salinan GAGAL"
-[ "$("$SQLITE3" "$TMP" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='orders';")" = "1" ] || die "salinan tidak berisi tabel orders"
-gzip -9 < "$TMP" > "$DB_OUT"
-gzip -t "$DB_OUT"
-[ "$(fsize "$DB_OUT")" -gt 512 ] || die "arsip database terlalu kecil"
+# 1) database: dump konsisten (gagal terhubung/izin kurang = berhenti di sini, tanpa arsip setengah jadi)
+db_exists "$DB_NAME" || die "database '$DB_NAME' tidak ditemukan/tidak dapat diakses di $DB_HOST:$DB_PORT"
+dbdump_gz "$DB_NAME" "$TMP"
+check_dump_archive "$TMP"
+[ "$(fsize "$TMP")" -gt 512 ] || die "arsip database terlalu kecil"
+mv "$TMP" "$DB_OUT"
 
 # 2) gambar produk & bukti bayar
 if [ -d "$UPLOAD_DIR" ]; then
@@ -59,10 +58,10 @@ fi
 chmod 600 "$DB_OUT"
 
 # 3) retensi
-find "$BACKUP_DIR" -type f \( -name 'db-*.sqlite.gz' -o -name 'uploads-*.tar.gz' -o -name 'pre-restore-*.sqlite' \) -mtime +"$KEEP_DAYS" -delete
+find "$BACKUP_DIR" -type f \( -name 'db-*.sql.gz' -o -name 'uploads-*.tar.gz' -o -name 'pre-restore-*.sql.gz' \) -mtime +"$KEEP_DAYS" -delete
 
 trap - EXIT
-rm -f "$TMP" "$TMP-wal" "$TMP-shm"
+db_cleanup
 
 # 4) salinan di luar server (disk server rusak/hilang = semua backup lokal ikut hilang)
 OFFSITE="${OFFSITE_RCLONE_REMOTE:-$(env_get OFFSITE_RCLONE_REMOTE)}"

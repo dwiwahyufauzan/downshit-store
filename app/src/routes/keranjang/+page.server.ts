@@ -48,7 +48,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 	// Voucher yang akan dipasang otomatis di checkout (pratinjau; final dihitung ulang saat pesanan dibuat)
 	const plan =
 		cart.selectedUnits > 0
-			? planVouchers(db, locals.user.id, {
+			? await planVouchers(db, locals.user.id, {
 					eligibleSubtotal: cart.voucherSubtotal,
 					cartSubtotal: cart.subtotal,
 					shippingCost: shippingApiEnabled(settings) ? 0 : shippingCost

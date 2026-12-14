@@ -7,10 +7,14 @@
 #   SKIP_PRUNE=1 REPO=... bash deploy.sh                                 # rilis pertama: pertahankan devDependencies
 #
 # Struktur: $BASE/releases/<stempel>/  (satu build)   $BASE/current -> rilis aktif
-#           $BASE/shared/{.env, data/downshit.db, uploads/, backups/}  (tidak ikut berganti)
+#           $BASE/shared/{.env, uploads/, backups/}  (tidak ikut berganti)
+# Database = server MySQL 8.4 terpisah (DATABASE_URL di .env). Database `downshit` (utf8mb4, utf8mb4_0900_as_cs) dan
+# penggunanya HARUS sudah dibuat (lihat README app/ "Menyiapkan MySQL"); skema dibuat/diperbarui oleh db:migrate.
+# Butuh klien mysql/mysqldump di server ini (apt install mysql-client; atau MYSQL_BIN_DIR) untuk cek & backup.
 #
 # Variabel (opsional): DOWNSHIT_BASE (/srv/downshit), BRANCH (main), KEEP_RELEASES (5), NPM_INSTALL_CMD ("npm ci"),
-#   BUILD_CMD ("npm run build"), RESTART_CMD ("sudo systemctl restart downshit"), PORT (dari .env)
+#   BUILD_CMD ("npm run build"), RESTART_CMD ("sudo systemctl restart downshit"), PORT (dari .env), MYSQL_BIN_DIR,
+#   AFTER_FRESH_MIGRATE_CMD (dijalankan HANYA pada instal pertama, setelah skema dibuat dan sebelum aplikasi hidup)
 set -euo pipefail
 # shellcheck source=_common.sh
 . "$(dirname "$0")/_common.sh"
@@ -21,12 +25,13 @@ KEEP_RELEASES="${KEEP_RELEASES:-5}"
 NPM_INSTALL_CMD="${NPM_INSTALL_CMD:-npm ci}"
 BUILD_CMD="${BUILD_CMD:-npm run build}"
 RESTART_CMD="${RESTART_CMD:-sudo systemctl restart downshit}"
+AFTER_FRESH_MIGRATE_CMD="${AFTER_FRESH_MIGRATE_CMD:-}"
 [ -n "$REPO" ] || [ -n "$SRC_DIR" ] || die "isi REPO=<url git> atau SRC_DIR=<folder app/>"
 [ -f "$ENV_FILE" ] || die "$ENV_FILE tidak ada (salin dari deploy/env.production.example, chmod 600)"
 
 TS=$(date +%Y%m%d-%H%M%S)
 REL="$BASE/releases/$TS"
-mkdir -p "$BASE/releases" "$BASE/shared/data" "$BASE/shared/uploads" "$BASE/shared/backups"
+mkdir -p "$BASE/releases" "$BASE/shared/uploads" "$BASE/shared/backups"
 trap 'rc=$?; [ $rc -ne 0 ] && log "rilis $TS gagal (kode $rc); folder $REL dibiarkan untuk diagnosa"; exit $rc' EXIT
 
 # 1) ambil source
@@ -48,25 +53,30 @@ ln -s "$ENV_FILE" .env                    # dibaca scripts/*.ts (dotenv) & node 
 log "install dependensi: $NPM_INSTALL_CMD"; eval "$NPM_INSTALL_CMD"
 log "build: $BUILD_CMD";                    eval "$BUILD_CMD"
 
-# 3) database: instal pertama (skema dari schema.ts) ATAU backup + migrasi idempoten
-DB_FILE="$(env_get DATABASE_URL)"; DB_FILE="${DB_FILE:-$BASE/shared/data/downshit.db}"
-case "$DB_FILE" in /*) ;; *) die "DATABASE_URL harus path absolut di produksi (sekarang: $DB_FILE)";; esac
-need sqlite3 sqlite3
-# CATATAN: `npm run build` membuka DATABASE_URL (modul db dimuat saat analisis build) sehingga berkas .db KOSONG
-# (0 tabel) sudah bisa ada sebelum langkah ini. Karena itu "sudah terpasang" = ada tabel users, bukan sekadar berkas ada.
-if [ -f "$DB_FILE" ] && [ "$(sqlite3 "$DB_FILE" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='users';")" = "1" ]; then
+# 3) database: instal pertama (skema dari migrasi) ATAU backup + migrasi idempoten
+DATABASE_URL="$(env_get DATABASE_URL)"
+db_init
+trap 'rc=$?; db_cleanup; [ $rc -ne 0 ] && log "rilis $TS gagal (kode $rc); folder $REL dibiarkan untuk diagnosa"; exit $rc' EXIT
+dbq "" "select 1" >/dev/null || die "tidak bisa terhubung ke MySQL $DB_HOST:$DB_PORT sebagai '$DB_USER' (cek DATABASE_URL, server hidup, user/password)"
+db_exists "$DB_NAME" || die "database '$DB_NAME' belum dibuat: CREATE DATABASE \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE $DB_COLLATION; lalu beri hak ke user aplikasi (lihat README)"
+# "sudah terpasang" = ada tabel users (database kosong yang baru dibuat belum punya tabel apa pun)
+if [ "$(dbq "$DB_NAME" "select count(*) from information_schema.tables where table_schema=database() and table_name='users'")" = "1" ]; then
   log "backup sebelum migrasi"
   DOWNSHIT_BASE="$BASE" ENV_FILE="$ENV_FILE" bash "$REL/deploy/scripts/backup.sh"
-  log "migrasi (db:migrate, berversi & idempoten; DB lama disusul otomatis)"
+  log "migrasi (db:migrate, berversi & idempoten)"
   npm run db:migrate
 else
-  log "database belum ada -> membuat skema lewat migrasi di $DB_FILE"
+  log "database '$DB_NAME' masih kosong -> membuat skema lewat migrasi"
   npm run db:migrate
-  chmod 600 "$DB_FILE"
-  log "LANGKAH BERIKUTNYA (sekali): seed akun owner/admin: SEED_OWNER_EMAIL, SEED_ADMIN_EMAIL, SEED_DEFAULT_PASSWORD (>= 12 karakter), NODE_ENV=production, SEED_ALLOW_PROD=true npm run db:seed (lihat deploy/env.production.example)"
+  if [ -n "$AFTER_FRESH_MIGRATE_CMD" ]; then
+    # mis. impor data SQLite lama SEBELUM aplikasi dibuka: ... db:copy-sqlite -- --sqlite=/path/ke/downshit.db
+    log "menjalankan: $AFTER_FRESH_MIGRATE_CMD"; eval "$AFTER_FRESH_MIGRATE_CMD"
+  else
+    log "LANGKAH BERIKUTNYA (sekali, toko baru): seed akun owner/admin: SEED_OWNER_EMAIL, SEED_ADMIN_EMAIL, SEED_DEFAULT_PASSWORD (>= 12 karakter), NODE_ENV=production, SEED_ALLOW_PROD=true npm run db:seed (lihat deploy/env.production.example). Memindahkan data SQLite lama (hanya ke database yang masih kosong): deploy dengan AFTER_FRESH_MIGRATE_CMD='npm run db:copy-sqlite -- --sqlite=/path/ke/downshit.db' sebagai ganti seed"
+  fi
 fi
 
-# 4) buang devDependencies (modul native tetap). tsx & drizzle-orm (runner migrasi) tetap ada; drizzle-kit hilang.
+# 4) buang devDependencies (modul native tetap). tsx, drizzle-orm & mysql2 (runner migrasi) tetap ada; drizzle-kit hilang.
 [ "$SKIP_PRUNE" = "1" ] || npm prune --omit=dev
 
 # 5) aktifkan rilis
@@ -83,5 +93,6 @@ fi
 
 # 7) simpan N rilis terakhir
 ls -1dt "$BASE"/releases/*/ | tail -n +$((KEEP_RELEASES + 1)) | while read -r d; do rm -rf "$d"; done
+db_cleanup
 trap - EXIT
 log "Rilis $TS aktif"

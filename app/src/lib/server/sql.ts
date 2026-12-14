@@ -3,11 +3,12 @@ import { sql, type AnyColumn, type SQL } from 'drizzle-orm';
 export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
 
 /**
- * `kolom LIKE '%q%'` yang benar-benar literal: SQLite tidak punya escape bawaan, jadi `ESCAPE '\'`
- * wajib ada agar pencarian "50%" atau "a_b" tidak dianggap wildcard (atau tidak pernah cocok).
+ * `kolom LIKE '%q%'` yang benar-benar literal: `\` adalah escape bawaan LIKE di MySQL, jadi "50%" atau "a_b"
+ * tidak dianggap wildcard. Kolom berkolasi `_as_cs` (peka huruf besar-kecil), jadi pencarian dipaksa
+ * `_ai_ci` agar "kaos" menemukan "Kaos Polos" dan "cafe" menemukan "Café".
  */
 export const contains = (col: AnyColumn, q: string): SQL =>
-	sql`${col} LIKE ${`%${escapeLike(q)}%`} ESCAPE '\\'`;
+	sql`${col} COLLATE utf8mb4_0900_ai_ci LIKE ${`%${escapeLike(q)}%`}`;
 
 /** ?page=… → bilangan bulat 1…100000 */
 export const pageParam = (url: URL) =>

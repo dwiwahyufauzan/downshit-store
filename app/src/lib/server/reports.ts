@@ -71,7 +71,8 @@ export async function itemsSold(from: Date, to: Date, status: StatusFilter = 'se
 
 /** Pendapatan penjualan per hari (hanya hari yang punya transaksi) */
 export async function dailyRevenue(from: Date, to: Date, status: StatusFilter = 'semua') {
-	const day = sql<string>`date(${orders.createdAt}, '+7 hours')`;
+	// created_at = teks ISO-UTC → geser +7 jam (WIB) lalu ambil tanggalnya
+	const day = sql<string>`date_format(date_add(str_to_date(left(${orders.createdAt}, 19), '%Y-%m-%dT%H:%i:%s'), interval 7 hour), '%Y-%m-%d')`;
 	const rows = await db
 		.select({
 			day,

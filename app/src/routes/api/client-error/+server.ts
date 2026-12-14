@@ -10,7 +10,7 @@ const MAX_BODY = 4096;
  * log/Sentry server. Dibatasi ketat: tanpa login, jadi tiap bidang dipotong dan per IP maks. 10/menit.
  */
 export const POST: RequestHandler = async ({ request, getClientAddress, locals }) => {
-	if (rateLimit(`clienterr|${clientIp(getClientAddress)}`, 10, 60_000)) {
+	if (await rateLimit(`clienterr|${clientIp(getClientAddress)}`, 10, 60_000)) {
 		return json({ ok: false }, { status: 429 });
 	}
 	const raw = await request.text();

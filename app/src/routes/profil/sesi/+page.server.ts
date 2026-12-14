@@ -16,7 +16,7 @@ export const actions: Actions = {
 		const id = String((await request.formData()).get('id') ?? '');
 		if (!/^[a-f0-9]{64}$/.test(id)) return fail(400, { message: 'Sesi tidak valid.' });
 
-		if (!destroySessionById(user.id, id, locals.sessionId)) {
+		if (!(await destroySessionById(user.id, id, locals.sessionId))) {
 			return fail(404, { message: 'Sesi tidak ditemukan atau sedang kamu pakai.' });
 		}
 		await logActivity(
@@ -34,7 +34,7 @@ export const actions: Actions = {
 		const user = requireUser(locals);
 		if (!locals.sessionId) return fail(400, { message: 'Sesi tidak valid.' });
 
-		const n = destroyOtherSessions(user.id, locals.sessionId);
+		const n = await destroyOtherSessions(user.id, locals.sessionId);
 		if (n > 0) {
 			await logActivity(
 				user.id,

@@ -43,13 +43,13 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 
 	// Ulasan pembeli + rekomendasi (serupa, terlaris, rating tertinggi); rak tidak saling mengulang
 	const showAllReviews = url.searchParams.get('ulasan') === 'semua';
-	const stat = getProductStats([prod.id]).get(prod.id);
-	const similar = getSimilar(prod.id, 4);
-	const bestSellers = getBestSellers({
+	const stat = (await getProductStats([prod.id])).get(prod.id);
+	const similar = await getSimilar(prod.id, 4);
+	const bestSellers = await getBestSellers({
 		limit: 4,
 		excludeIds: [prod.id, ...similar.map((p) => p.id)]
 	});
-	const topRated = getTopRated({
+	const topRated = await getTopRated({
 		limit: 4,
 		excludeIds: [prod.id, ...similar.map((p) => p.id), ...bestSellers.map((p) => p.id)]
 	});
@@ -59,8 +59,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		product: prod,
 		gallery,
 		sold: stat?.sold ?? 0,
-		reviewSummary: getReviewSummary(db, prod.id),
-		reviews: listReviews(db, prod.id, showAllReviews ? 50 : 6),
+		reviewSummary: await getReviewSummary(db, prod.id),
+		reviews: await listReviews(db, prod.id, showAllReviews ? 50 : 6),
 		showAllReviews,
 		similar,
 		bestSellers,
@@ -72,8 +72,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		isKonsumen: konsumenId !== null,
 		// "kabari saya saat tersedia" hanya ditawarkan bila email terkonfigurasi
 		alertsEnabled: mailEnabled(),
-		alertSizes: konsumenId ? pendingAlertSizes(konsumenId, prod.id) : [],
-		isWishlisted: konsumenId ? isWishlisted(konsumenId, prod.id) : false,
+		alertSizes: konsumenId ? await pendingAlertSizes(konsumenId, prod.id) : [],
+		isWishlisted: konsumenId ? await isWishlisted(konsumenId, prod.id) : false,
 		user: locals.user
 	};
 };
@@ -87,7 +87,7 @@ export const actions: Actions = {
 		if (locals.user.role !== 'konsumen') {
 			return fail(403, { message: 'Hanya akun Konsumen yang dapat menyimpan favorit.' });
 		}
-		if (rateLimit(`wish|${locals.user.id}`, 30, 60_000)) {
+		if (await rateLimit(`wish|${locals.user.id}`, 30, 60_000)) {
 			return fail(429, { message: 'Terlalu cepat. Coba lagi sebentar.' });
 		}
 
@@ -98,7 +98,7 @@ export const actions: Actions = {
 			.limit(1);
 		if (!prod) throw error(404, 'Produk tidak ditemukan');
 
-		const r = toggleWishlist(locals.user.id, prod.id);
+		const r = await toggleWishlist(locals.user.id, prod.id);
 		if (!r.ok) return fail(r.reason === 'not_found' ? 404 : 400, { message: r.message });
 
 		return {
@@ -116,7 +116,7 @@ export const actions: Actions = {
 		if (locals.user.role !== 'konsumen') {
 			return fail(403, { message: 'Hanya akun Konsumen yang dapat meminta pengingat stok.' });
 		}
-		if (rateLimit(`stockalert|${locals.user.id}`, 20, 60_000)) {
+		if (await rateLimit(`stockalert|${locals.user.id}`, 20, 60_000)) {
 			return fail(429, { message: 'Terlalu cepat. Coba lagi sebentar.' });
 		}
 
@@ -130,10 +130,10 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const size = String(fd.get('size') ?? '');
 		if (fd.get('batal') === '1') {
-			unsubscribeStockAlert(locals.user.id, prod.id, size);
+			await unsubscribeStockAlert(locals.user.id, prod.id, size);
 			return { success: true, message: 'Pengingat stok dibatalkan.' };
 		}
-		const r = subscribeStockAlert(locals.user.id, prod.id, size);
+		const r = await subscribeStockAlert(locals.user.id, prod.id, size);
 		if (!r.ok) return fail(400, { message: r.message });
 		return { success: true, message: 'Siap! Kami kabari lewat email saat stoknya tersedia lagi.' };
 	},

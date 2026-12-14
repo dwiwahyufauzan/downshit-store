@@ -64,7 +64,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		.from(reviews)
 		.where(eq(reviews.isVisible, false));
 
-	const photos = photosOf(
+	const photos = await photosOf(
 		db,
 		rows.map((r) => r.id)
 	);
@@ -87,16 +87,16 @@ export const actions: Actions = {
 		const visible = fd.get('visible') === '1';
 		if (!id) return fail(400, { message: 'ID ulasan tidak valid.' });
 
-		const row = db
+		const [row] = await db
 			.select({ id: reviews.id, productId: reviews.productId, productName: products.name })
 			.from(reviews)
 			.innerJoin(products, eq(products.id, reviews.productId))
 			.where(eq(reviews.id, id))
-			.get();
+			.limit(1);
 		if (!row) return fail(404, { message: 'Ulasan tidak ditemukan.' });
 
-		db.update(reviews).set({ isVisible: visible }).where(eq(reviews.id, id)).run();
-		logActivity(
+		await db.update(reviews).set({ isVisible: visible }).where(eq(reviews.id, id));
+		await logActivity(
 			admin.id,
 			'review.moderate',
 			'product',

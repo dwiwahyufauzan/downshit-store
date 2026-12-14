@@ -12,13 +12,18 @@ export type OrderItemComponent = {
 };
 
 /** Baris pesanan; untuk paket bundling disertai isi paket (komponen yang stoknya dipotong). */
-export function getOrderItemsWithComponents(orderId: number) {
-	const items = db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).all();
+export async function getOrderItemsWithComponents(orderId: number) {
+	const items = await db
+		.select()
+		.from(orderItems)
+		.where(eq(orderItems.orderId, orderId))
+		.orderBy(orderItems.id);
 
-	return items.map((it) => {
+	const result = [];
+	for (const it of items) {
 		const components: OrderItemComponent[] =
 			it.itemType === 'bundle'
-				? db
+				? await db
 						.select({
 							id: orderItemComponents.id,
 							orderItemId: orderItemComponents.orderItemId,
@@ -30,8 +35,9 @@ export function getOrderItemsWithComponents(orderId: number) {
 						.from(orderItemComponents)
 						.innerJoin(products, eq(products.id, orderItemComponents.productId))
 						.where(eq(orderItemComponents.orderItemId, it.id))
-						.all()
+						.orderBy(orderItemComponents.id)
 				: [];
-		return { ...it, components };
-	});
+		result.push({ ...it, components });
+	}
+	return result;
 }

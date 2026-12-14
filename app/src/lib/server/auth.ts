@@ -115,26 +115,30 @@ export async function listActiveSessions(
 }
 
 /** Akhiri satu sesi milik `userId`. Sesi yang sedang dipakai tidak bisa diakhiri di sini (pakai logout). */
-export function destroySessionById(userId: number, id: string, currentToken: string | null) {
+export async function destroySessionById(
+	userId: number,
+	id: string,
+	currentToken: string | null
+): Promise<boolean> {
 	if (currentToken && id === sha256(currentToken)) return false;
-	const { changes } = db
+	const [res] = await db
 		.delete(sessions)
-		.where(and(eq(sessions.id, id), eq(sessions.userId, userId)))
-		.run();
-	return changes > 0;
+		.where(and(eq(sessions.id, id), eq(sessions.userId, userId)));
+	return res.affectedRows > 0;
 }
 
 /** Akhiri semua sesi milik `userId` kecuali yang sedang dipakai. Mengembalikan jumlah sesi yang dihapus. */
-export function destroyOtherSessions(userId: number, currentToken: string): number {
-	return db
+export async function destroyOtherSessions(userId: number, currentToken: string): Promise<number> {
+	const [res] = await db
 		.delete(sessions)
-		.where(and(eq(sessions.userId, userId), ne(sessions.id, sha256(currentToken))))
-		.run().changes;
+		.where(and(eq(sessions.userId, userId), ne(sessions.id, sha256(currentToken))));
+	return res.affectedRows;
 }
 
 export async function purgeExpiredSessions(): Promise<number> {
 	const now = new Date().toISOString();
-	return db.delete(sessions).where(lt(sessions.expiresAt, now)).run().changes;
+	const [res] = await db.delete(sessions).where(lt(sessions.expiresAt, now));
+	return res.affectedRows;
 }
 
 export const homeFor = (role: 'owner' | 'admin' | 'konsumen') => {

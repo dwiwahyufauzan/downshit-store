@@ -45,16 +45,16 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	// total potongan yang benar-benar diberikan per kode (pesanan batal tidak dihitung)
 	const given = new Map(
-		db
-			.select({
-				code: orders.voucherCode,
-				total: sql<number>`COALESCE(SUM(${orders.discount}), 0)`
-			})
-			.from(orders)
-			.where(and(isNotNull(orders.voucherCode), ne(orders.status, 'dibatalkan')))
-			.groupBy(orders.voucherCode)
-			.all()
-			.map((r) => [r.code, Number(r.total)])
+		(
+			await db
+				.select({
+					code: orders.voucherCode,
+					total: sql<number>`COALESCE(SUM(${orders.discount}), 0)`
+				})
+				.from(orders)
+				.where(and(isNotNull(orders.voucherCode), ne(orders.status, 'dibatalkan')))
+				.groupBy(orders.voucherCode)
+		).map((r) => [r.code, Number(r.total)])
 	);
 
 	const counts = Object.fromEntries(VOUCHER_STATUSES.map((s) => [s, 0])) as Record<
@@ -133,25 +133,33 @@ export const actions: Actions = {
 		};
 
 		try {
-			await transact((tx) => {
+			await transact(async (tx) => {
 				if (id) {
-					const cur = tx.select().from(vouchers).where(eq(vouchers.id, id)).get();
+					// kunci baris: batas kuota dibandingkan dengan usedCount yang pasti terbaru (pesanan serentak menaikkannya)
+					const [cur] = await tx.select().from(vouchers).where(eq(vouchers.id, id)).for('update');
 					if (!cur) throw new Error('NOT_FOUND');
 					if (values.usageLimit !== null && values.usageLimit < cur.usedCount) {
 						throw new Error('QUOTA_BELOW_USED');
 					}
-					tx.update(vouchers)
+					await tx
+						.update(vouchers)
 						.set({ ...values, updatedAt: new Date().toISOString() })
-						.where(eq(vouchers.id, id))
-						.run();
-					logActivity(admin.id, 'voucher.update', 'voucher', id, `Voucher ${d.code} diubah`, tx);
+						.where(eq(vouchers.id, id));
+					await logActivity(
+						admin.id,
+						'voucher.update',
+						'voucher',
+						id,
+						`Voucher ${d.code} diubah`,
+						tx
+					);
 				} else {
-					const res = tx.insert(vouchers).values(values).returning({ id: vouchers.id }).get();
-					logActivity(
+					const [res] = await tx.insert(vouchers).values(values);
+					await logActivity(
 						admin.id,
 						'voucher.create',
 						'voucher',
-						res.id,
+						res.insertId,
 						`Voucher ${d.code} dibuat`,
 						tx
 					);
@@ -185,10 +193,10 @@ export const actions: Actions = {
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID voucher tidak valid.' });
 		const active = fd.get('active') === '1';
-		const row = db.select().from(vouchers).where(eq(vouchers.id, id)).get();
+		const [row] = await db.select().from(vouchers).where(eq(vouchers.id, id)).limit(1);
 		if (!row) return fail(404, { message: 'Voucher tidak ditemukan.' });
-		db.update(vouchers).set({ isActive: active }).where(eq(vouchers.id, id)).run();
-		logActivity(
+		await db.update(vouchers).set({ isActive: active }).where(eq(vouchers.id, id));
+		await logActivity(
 			admin.id,
 			'voucher.update',
 			'voucher',
@@ -203,20 +211,28 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID voucher tidak valid.' });
-		const row = db.select().from(vouchers).where(eq(vouchers.id, id)).get();
+		const [row] = await db.select().from(vouchers).where(eq(vouchers.id, id)).limit(1);
 		if (!row) return fail(404, { message: 'Voucher tidak ditemukan.' });
-		const used = db
+		const [used] = await db
 			.select({ id: voucherRedemptions.id })
 			.from(voucherRedemptions)
 			.where(eq(voucherRedemptions.voucherId, id))
-			.get();
+			.limit(1);
 		if (used) {
 			return fail(400, {
 				message: 'Voucher yang sudah pernah dipakai tidak bisa dihapus. Nonaktifkan saja.'
 			});
 		}
-		db.delete(vouchers).where(eq(vouchers.id, id)).run();
-		logActivity(admin.id, 'voucher.delete', 'voucher', id, `Voucher ${row.code} dihapus`);
+		// FK restrict pada voucher_redemptions menolak (1451) bila ada pemakaian yang baru masuk setelah pengecekan di atas
+		try {
+			await db.delete(vouchers).where(eq(vouchers.id, id));
+		} catch (e) {
+			if (dbErrno(e) !== 1451) throw e;
+			return fail(400, {
+				message: 'Voucher yang sudah pernah dipakai tidak bisa dihapus. Nonaktifkan saja.'
+			});
+		}
+		await logActivity(admin.id, 'voucher.delete', 'voucher', id, `Voucher ${row.code} dihapus`);
 		return { success: true, message: 'Voucher dihapus.' };
 	}
 };

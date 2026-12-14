@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import { db, transact } from '#lib/server/db';
+import { dbErrno } from '#lib/server/db/retry';
 import { voucherRules, vouchers } from '#lib/server/db/schema';
 import { requireRole } from '#lib/server/guards';
 import { logActivity } from '#lib/server/activity';
@@ -25,24 +26,25 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	// berapa voucher yang sudah diterbitkan / sudah dipakai per aturan
 	const stats = new Map(
-		db
-			.select({
-				ruleId: vouchers.ruleId,
-				granted: sql<number>`COUNT(*)`,
-				used: sql<number>`COALESCE(SUM(CASE WHEN ${vouchers.usedCount} > 0 THEN 1 ELSE 0 END), 0)`
-			})
-			.from(vouchers)
-			.where(sql`${vouchers.ruleId} IS NOT NULL`)
-			.groupBy(vouchers.ruleId)
-			.all()
-			.map((r) => [r.ruleId, { granted: Number(r.granted), used: Number(r.used) }])
+		(
+			await db
+				.select({
+					ruleId: vouchers.ruleId,
+					granted: sql<number>`COUNT(*)`,
+					used: sql<number>`COALESCE(SUM(CASE WHEN ${vouchers.usedCount} > 0 THEN 1 ELSE 0 END), 0)`
+				})
+				.from(vouchers)
+				.where(sql`${vouchers.ruleId} IS NOT NULL`)
+				.groupBy(vouchers.ruleId)
+		).map((r) => [r.ruleId, { granted: Number(r.granted), used: Number(r.used) }])
 	);
-	const rules = db
-		.select()
-		.from(voucherRules)
-		.orderBy(asc(voucherRules.kind), asc(voucherRules.thresholdAmount), asc(voucherRules.id))
-		.all()
-		.map((r) => ({ ...r, ...(stats.get(r.id) ?? { granted: 0, used: 0 }) }));
+	const rules = (
+		await db
+			.select()
+			.from(voucherRules)
+			// NULLS FIRST bawaan SQLite (aturan selamat datang tanpa ambang) sama dengan ASC MySQL
+			.orderBy(asc(voucherRules.kind), asc(voucherRules.thresholdAmount), asc(voucherRules.id))
+	).map((r) => ({ ...r, ...(stats.get(r.id) ?? { granted: 0, used: 0 }) }));
 
 	const editId = idParam(url.searchParams.get('ubah') ?? undefined);
 	return {
@@ -91,13 +93,13 @@ export const actions: Actions = {
 		};
 
 		const problem = await transact(
-			(tx): { field: string; message: string } | 'NOT_FOUND' | null => {
+			async (tx): Promise<{ field: string; message: string } | 'NOT_FOUND' | null> => {
 				if (d.kind === 'welcome') {
-					const other = tx
+					const [other] = await tx
 						.select({ id: voucherRules.id })
 						.from(voucherRules)
 						.where(and(eq(voucherRules.kind, 'welcome'), id ? ne(voucherRules.id, id) : undefined))
-						.get();
+						.limit(1);
 					if (other) {
 						return {
 							field: 'kind',
@@ -107,24 +109,28 @@ export const actions: Actions = {
 					}
 				}
 				if (id) {
-					const cur = tx.select().from(voucherRules).where(eq(voucherRules.id, id)).get();
+					// kunci baris aturan: pengecekan jenis lalu pembaruan tidak disela perubahan lain atas aturan yang sama
+					const [cur] = await tx
+						.select()
+						.from(voucherRules)
+						.where(eq(voucherRules.id, id))
+						.for('update');
 					if (!cur) return 'NOT_FOUND';
-					const granted = tx
+					const [granted] = await tx
 						.select({ n: sql<number>`COUNT(*)` })
 						.from(vouchers)
-						.where(eq(vouchers.ruleId, id))
-						.get();
+						.where(eq(vouchers.ruleId, id));
 					if (cur.kind !== d.kind && Number(granted?.n ?? 0) > 0) {
 						return {
 							field: 'kind',
 							message: 'Jenis aturan tidak bisa diubah karena sudah menerbitkan voucher.'
 						};
 					}
-					tx.update(voucherRules)
+					await tx
+						.update(voucherRules)
 						.set({ ...values, updatedAt: new Date().toISOString() })
-						.where(eq(voucherRules.id, id))
-						.run();
-					logActivity(
+						.where(eq(voucherRules.id, id));
+					await logActivity(
 						admin.id,
 						'voucher_rule.update',
 						'voucher_rule',
@@ -133,16 +139,12 @@ export const actions: Actions = {
 						tx
 					);
 				} else {
-					const res = tx
-						.insert(voucherRules)
-						.values(values)
-						.returning({ id: voucherRules.id })
-						.get();
-					logActivity(
+					const [res] = await tx.insert(voucherRules).values(values);
+					await logActivity(
 						admin.id,
 						'voucher_rule.create',
 						'voucher_rule',
-						res.id,
+						res.insertId,
 						`Aturan voucher pribadi "${d.name}" dibuat`,
 						tx
 					);
@@ -164,13 +166,13 @@ export const actions: Actions = {
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID aturan tidak valid.' });
 		const active = fd.get('active') === '1';
-		const row = db.select().from(voucherRules).where(eq(voucherRules.id, id)).get();
+		const [row] = await db.select().from(voucherRules).where(eq(voucherRules.id, id)).limit(1);
 		if (!row) return fail(404, { message: 'Aturan tidak ditemukan.' });
-		db.update(voucherRules)
+		await db
+			.update(voucherRules)
 			.set({ isActive: active, updatedAt: new Date().toISOString() })
-			.where(eq(voucherRules.id, id))
-			.run();
-		logActivity(
+			.where(eq(voucherRules.id, id));
+		await logActivity(
 			admin.id,
 			'voucher_rule.update',
 			'voucher_rule',
@@ -185,20 +187,27 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const id = idParam(fd.get('id')?.toString());
 		if (!id) return fail(400, { message: 'ID aturan tidak valid.' });
-		const row = db.select().from(voucherRules).where(eq(voucherRules.id, id)).get();
+		const [row] = await db.select().from(voucherRules).where(eq(voucherRules.id, id)).limit(1);
 		if (!row) return fail(404, { message: 'Aturan tidak ditemukan.' });
-		const granted = db
+		const [granted] = await db
 			.select({ n: sql<number>`COUNT(*)` })
 			.from(vouchers)
-			.where(eq(vouchers.ruleId, id))
-			.get();
+			.where(eq(vouchers.ruleId, id));
 		if (Number(granted?.n ?? 0) > 0) {
 			return fail(400, {
 				message: 'Aturan ini sudah menerbitkan voucher dan tidak bisa dihapus. Nonaktifkan saja.'
 			});
 		}
-		db.delete(voucherRules).where(eq(voucherRules.id, id)).run();
-		logActivity(
+		// FK restrict (vouchers.rule_id) menolak (1451) bila voucher baru saja terbit setelah pengecekan di atas
+		try {
+			await db.delete(voucherRules).where(eq(voucherRules.id, id));
+		} catch (e) {
+			if (dbErrno(e) !== 1451) throw e;
+			return fail(400, {
+				message: 'Aturan ini sudah menerbitkan voucher dan tidak bisa dihapus. Nonaktifkan saja.'
+			});
+		}
+		await logActivity(
 			admin.id,
 			'voucher_rule.delete',
 			'voucher_rule',
@@ -211,11 +220,11 @@ export const actions: Actions = {
 	/** Hanya saat belum ada aturan sama sekali (instalasi lama/baru tanpa seed). */
 	pasangBawaan: async ({ locals }) => {
 		const admin = requireRole(locals, 'admin');
-		const n = await transact((tx) => {
-			const any = tx.select({ id: voucherRules.id }).from(voucherRules).limit(1).get();
+		const n = await transact(async (tx) => {
+			const [any] = await tx.select({ id: voucherRules.id }).from(voucherRules).limit(1);
 			if (any) return 0;
-			for (const r of DEFAULT_VOUCHER_RULES) tx.insert(voucherRules).values(r).run();
-			logActivity(
+			for (const r of DEFAULT_VOUCHER_RULES) await tx.insert(voucherRules).values(r);
+			await logActivity(
 				admin.id,
 				'voucher_rule.create',
 				'voucher_rule',

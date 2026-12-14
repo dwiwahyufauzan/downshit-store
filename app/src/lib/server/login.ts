@@ -109,7 +109,7 @@ export async function performLogin(
 
 	await clearFailures(rateLimitKey);
 	await createSession(user.id, cookies, portal);
-	logActivity(user.id, 'auth.login', 'user', user.id, `${user.name} berhasil login`);
+	await logActivity(user.id, 'auth.login', 'user', user.id, `${user.name} berhasil login`);
 
 	// BR-24: password sementara wajib diganti dulu
 	if (user.mustChangePassword) redirect(303, profilePathFor(user.role) + '?wajib=1');

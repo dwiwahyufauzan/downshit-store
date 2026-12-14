@@ -1,5 +1,5 @@
 import { and, count, desc, eq, gte, like, lte, or } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { alias } from 'drizzle-orm/mysql-core';
 import { db } from '#lib/server/db';
 import { activityLogs, orders, payments, users } from '#lib/server/db/schema';
 import { requireRole } from '#lib/server/guards';

@@ -21,12 +21,12 @@ const orderUrl = (code: string) => `${(envVar('ORIGIN') ?? '').replace(/\/$/, ''
 export async function notifyOrder(orderId: number, event: OrderEvent): Promise<void> {
 	if (!mailEnabled() && !waEnabled()) return;
 
-	const row = db
+	const [row] = await db
 		.select({ o: orders, email: users.email, userName: users.name })
 		.from(orders)
 		.innerJoin(users, eq(users.id, orders.userId))
 		.where(eq(orders.id, orderId))
-		.get();
+		.limit(1);
 	if (!row) return;
 	const { o, email } = row;
 
@@ -68,18 +68,18 @@ export async function notifyOrder(orderId: number, event: OrderEvent): Promise<v
 			intro = 'Pembayaranmu sudah kami konfirmasi. Pesanan sedang kami siapkan.';
 			break;
 		case 'ditolak': {
-			const pay = db
+			const [pay] = await db
 				.select()
 				.from(payments)
 				.where(eq(payments.orderId, orderId))
 				.orderBy(desc(payments.id))
-				.get();
+				.limit(1);
 			subject = `Bukti pembayaran pesanan ${o.code} ditolak`;
 			intro = `Bukti pembayaranmu belum bisa kami terima${pay?.note ? `: ${pay.note}` : ''}. Silakan unggah ulang bukti yang benar${o.expiresAt ? ` sebelum ${tanggal(o.expiresAt)}` : ''}.`;
 			break;
 		}
 		case 'dikirim': {
-			const s = db.select().from(shipments).where(eq(shipments.orderId, orderId)).get();
+			const [s] = await db.select().from(shipments).where(eq(shipments.orderId, orderId)).limit(1);
 			subject = `Pesanan ${o.code} sudah dikirim`;
 			intro = `Pesananmu sudah dikirim${s?.courier ? ` via ${s.courier}` : ''}${s?.trackingNumber ? `, nomor resi ${s.trackingNumber}` : ''}.`;
 			break;
@@ -122,9 +122,9 @@ export async function notifyOrder(orderId: number, event: OrderEvent): Promise<v
  */
 export async function notifyVoucherGranted(userId: number, voucherIds: number[]): Promise<void> {
 	if (voucherIds.length === 0 || (!mailEnabled() && !waEnabled())) return;
-	const u = db.select().from(users).where(eq(users.id, userId)).get();
+	const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
 	if (!u) return;
-	const rows = db.select().from(vouchers).where(inArray(vouchers.id, voucherIds)).all();
+	const rows = await db.select().from(vouchers).where(inArray(vouchers.id, voucherIds));
 	if (rows.length === 0) return;
 	const cfg = await getSettings();
 

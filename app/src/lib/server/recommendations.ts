@@ -21,7 +21,13 @@ export type RecProduct = {
 };
 
 /** Menambahkan info promo yang sedang berlaku ke daftar rekomendasi. */
-const withPromo = (rows: RecProduct[]): RecProduct[] => attachPromos(db, rows);
+const withPromo = (rows: RecProduct[]): Promise<RecProduct[]> => attachPromos(db, rows);
+
+/** Query mentah → baris (mysql2 mengembalikan [baris, metadata]). */
+const rowsOf = async <T>(q: SQL): Promise<T[]> => {
+	const [rows] = await db.execute(q);
+	return rows as unknown as T[];
+};
 
 export type ProductStat = { rating: number | null; reviewCount: number; sold: number };
 
@@ -41,11 +47,11 @@ const SOLD_ROWS = sql`
 	WHERE o.status IN ${PAID}`;
 
 /** Satuan terjual per produk. */
-const SOLD = sql`(SELECT pid, SUM(q) AS sold FROM (${SOLD_ROWS}) GROUP BY pid)`;
+const SOLD = sql`(SELECT sr.pid, SUM(sr.q) AS sold FROM (${SOLD_ROWS}) sr GROUP BY sr.pid)`;
 
 /** Ekspresi terkorelasi untuk ORDER BY katalog: jumlah terjual produk `idCol`. */
 export const soldOf = (idCol: SQLWrapper): SQL =>
-	sql`(SELECT COALESCE(SUM(q), 0) FROM (${SOLD_ROWS}) WHERE pid = ${idCol})`;
+	sql`(SELECT COALESCE(SUM(sr.q), 0) FROM (${SOLD_ROWS}) sr WHERE sr.pid = ${idCol})`;
 
 /** Ekspresi terkorelasi: skor rating berbobot (Bayesian) produk `idCol`; 0 bila belum ada ulasan. */
 export const ratingScoreOf = (idCol: SQLWrapper): SQL =>
@@ -102,11 +108,11 @@ const idList = (ids: number[]): SQL =>
 const notIn = (ids: number[]): SQL => (ids.length ? sql` AND p.id NOT IN (${idList(ids)})` : sql``);
 
 /** Rating & terjual untuk sekumpulan produk (peta id → statistik). Produk tanpa data = rating null, sold 0. */
-export function getProductStats(ids: number[]): Map<number, ProductStat> {
+export async function getProductStats(ids: number[]): Promise<Map<number, ProductStat>> {
 	const out = new Map<number, ProductStat>();
 	if (ids.length === 0) return out;
 	const uniq = [...new Set(ids)];
-	const rows = db.all<{
+	const rows = await rowsOf<{
 		id: number;
 		sold: number | null;
 		avg: number | null;
@@ -128,56 +134,52 @@ export function getProductStats(ids: number[]): Map<number, ProductStat> {
 }
 
 /** Produk terlaris (jumlah terjual terbanyak), hanya yang aktif dan masih ada stok. */
-export function getBestSellers(opts: { limit?: number; excludeIds?: number[] } = {}): RecProduct[] {
+export async function getBestSellers(
+	opts: { limit?: number; excludeIds?: number[] } = {}
+): Promise<RecProduct[]> {
 	const { limit = 4, excludeIds = [] } = opts;
-	return withPromo(
-		db
-			.all<Row>(
-				sql`${SELECT}${notIn(excludeIds)} AND COALESCE(s.sold, 0) > 0
+	const rows = await rowsOf<Row>(
+		sql`${SELECT}${notIn(excludeIds)} AND COALESCE(s.sold, 0) > 0
 			ORDER BY sold DESC, n DESC, p.id DESC LIMIT ${limit}`
-			)
-			.map(toRec)
 	);
+	return withPromo(rows.map(toRec));
 }
 
 /**
  * Rating tertinggi. Memakai rata-rata berbobot (Bayesian) agar produk dengan 3 ulasan 5★ tidak otomatis
  * mengalahkan produk dengan 40 ulasan 4,9★; hanya produk dengan ≥ `minReviews` ulasan yang ikut.
  */
-export function getTopRated(
+export async function getTopRated(
 	opts: { limit?: number; excludeIds?: number[]; minReviews?: number } = {}
-): RecProduct[] {
+): Promise<RecProduct[]> {
 	const { limit = 4, excludeIds = [], minReviews = 3 } = opts;
-	return withPromo(
-		db
-			.all<Row>(
-				sql`${SELECT}${notIn(excludeIds)} AND COALESCE(r.n, 0) >= ${minReviews}
+	const rows = await rowsOf<Row>(
+		sql`${SELECT}${notIn(excludeIds)} AND COALESCE(r.n, 0) >= ${minReviews}
 			-- prior sama dengan ratingScoreOf (4.0) agar rak "Rating tertinggi" & ?urut=rating tak berbeda urutan
 			ORDER BY (r.n * r.avg + 5 * 4.0) / (r.n + 5) DESC,
 			         r.n DESC, p.id DESC
 			LIMIT ${limit}`
-			)
-			.map(toRec)
 	);
+	return withPromo(rows.map(toRec));
 }
 
 /** Produk serupa: satu kategori, harga terdekat, lalu terlaris; kurang dari `limit` → dilengkapi terlaris. */
-export function getSimilar(productId: number, limit = 4): RecProduct[] {
-	const me = db.get<{ category_id: number | null; price: number }>(
-		sql`SELECT category_id, price FROM products WHERE id = ${productId}`
+export async function getSimilar(productId: number, limit = 4): Promise<RecProduct[]> {
+	const [me] = await rowsOf<{ category_id: number | null; price: number }>(
+		sql`SELECT category_id, price FROM products WHERE id = ${productId} LIMIT 1`
 	);
 	if (!me) return [];
 	const same =
 		me.category_id === null
 			? []
-			: db
-					.all<Row>(
+			: (
+					await rowsOf<Row>(
 						sql`${SELECT}${notIn([productId])} AND p.category_id = ${me.category_id}
 						ORDER BY ABS(p.price - ${me.price}) ASC, sold DESC, p.id DESC LIMIT ${limit}`
 					)
-					.map(toRec);
+				).map(toRec);
 	if (same.length >= limit) return withPromo(same);
-	const fill = getBestSellers({
+	const fill = await getBestSellers({
 		limit: limit - same.length,
 		excludeIds: [productId, ...same.map((p) => p.id)]
 	});
@@ -188,8 +190,8 @@ export function getSimilar(productId: number, limit = 4): RecProduct[] {
  * Rekomendasi pribadi: produk di kategori yang paling sering dibeli pengguna (belum pernah dibeli),
  * diurutkan menurut terlaris; kurang → dilengkapi produk terlaris.
  */
-export function getForUser(userId: number, limit = 4): RecProduct[] {
-	const bought = db.all<{ pid: number; category_id: number | null }>(sql`
+export async function getForUser(userId: number, limit = 4): Promise<RecProduct[]> {
+	const bought = await rowsOf<{ pid: number; category_id: number | null }>(sql`
 		SELECT DISTINCT x.pid AS pid, p.category_id AS category_id FROM (
 			SELECT oi.product_id AS pid FROM order_items oi JOIN orders o ON o.id = oi.order_id
 			WHERE o.user_id = ${userId} AND o.status != 'dibatalkan' AND oi.product_id IS NOT NULL
@@ -207,11 +209,12 @@ export function getForUser(userId: number, limit = 4): RecProduct[] {
 	const mine =
 		cats.length === 0
 			? []
-			: db
-					.all<Row>(
+			: (
+					await rowsOf<Row>(
 						sql`${SELECT}${notIn(boughtIds)} AND p.category_id IN (${idList(cats)})
 						ORDER BY sold DESC, n DESC, p.id DESC LIMIT ${limit * 3}`
 					)
+				)
 					.map(toRec)
 					// kategori yang paling sering dibeli tampil lebih dulu, urutan terlaris dipertahankan di dalamnya
 					.sort(
@@ -222,9 +225,9 @@ export function getForUser(userId: number, limit = 4): RecProduct[] {
 	if (mine.length >= limit) return withPromo(mine);
 	return withPromo([
 		...mine,
-		...getBestSellers({
+		...(await getBestSellers({
 			limit: limit - mine.length,
 			excludeIds: [...boughtIds, ...mine.map((p) => p.id)]
-		})
+		}))
 	]);
 }

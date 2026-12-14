@@ -2,8 +2,8 @@
 # sudo systemctl daemon-reload && sudo systemctl enable --now downshit
 # Log: journalctl -u downshit -f
 [Unit]
-Description=Downshit Store (SvelteKit + SQLite)
-After=network.target
+Description=Downshit Store (SvelteKit + MySQL)
+After=network.target mysql.service
 
 [Service]
 Type=simple
@@ -13,8 +13,8 @@ WorkingDirectory=/srv/downshit/current
 ExecStart=/usr/bin/node --env-file=/srv/downshit/shared/.env build
 Restart=always
 RestartSec=3
-# hardening ringan. SQLite butuh menulis berkas .db, -wal, -shm DAN membuat berkas baru di folder data,
-# jadi seluruh /srv/downshit/shared harus ReadWrite (data/, uploads/, backups/).
+# hardening ringan. Database ada di server MySQL; folder /srv/downshit/shared tetap harus ReadWrite
+# (uploads/, backups/).
 NoNewPrivileges=true
 # berkas baru (bukti bayar, database) tidak terbaca user lokal lain: 0640 / 0750
 UMask=0027

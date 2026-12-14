@@ -75,7 +75,7 @@ export const actions = {
 		const d = parsed.data;
 
 		// Validasi bisnis di server: jangan percaya daftar pilihan klien (TC-004-04, TC-004-08)
-		const bad = checkBundleComponents(
+		const bad = await checkBundleComponents(
 			db,
 			d.items.map((i) => i.productId)
 		);
@@ -96,57 +96,51 @@ export const actions = {
 		for (let attempt = 0; attempt < 3 && !saved; attempt++) {
 			const slug = await uniqueSlug(bundles, bundles.slug, slugify(d.name));
 			try {
-				await transact((tx) => {
-					// cek ulang di dalam transaksi (produk bisa berubah antara cek awal dan simpan)
-					const again = checkBundleComponents(
+				await transact(async (tx) => {
+					// cek ulang di dalam transaksi (produk bisa berubah antara cek awal dan simpan);
+					// komponen terkunci (for update) sampai paket tersimpan
+					const again = await checkBundleComponents(
 						tx,
 						d.items.map((i) => i.productId)
 					);
 					if (again) throw new BundleRuleError(again);
 
-					const res = tx
-						.insert(bundles)
-						.values({
-							name: d.name,
-							slug,
-							description: d.description ?? null,
-							price: d.price,
-							stock: d.stock,
-							imageUrl,
-							isActive: d.isActive
-						})
-						.returning({ id: bundles.id })
-						.get();
+					const [res] = await tx.insert(bundles).values({
+						name: d.name,
+						slug,
+						description: d.description ?? null,
+						price: d.price,
+						stock: d.stock,
+						imageUrl,
+						isActive: d.isActive
+					});
+					const bundleId = Number(res.insertId);
 
-					tx.insert(bundleItems)
-						.values(
-							d.items.map((it) => ({
-								bundleId: res.id,
-								productId: it.productId,
-								quantity: it.quantity
-							}))
-						)
-						.run();
+					await tx.insert(bundleItems).values(
+						d.items.map((it) => ({
+							bundleId,
+							productId: it.productId,
+							quantity: it.quantity
+						}))
+					);
 
 					if (d.stock > 0) {
-						tx.insert(stockMovements)
-							.values({
-								bundleId: res.id,
-								type: 'penyesuaian',
-								quantityChange: d.stock,
-								stockAfter: d.stock,
-								referenceType: 'manual',
-								note: INITIAL_BUNDLE_STOCK_NOTE,
-								createdBy: admin.id
-							})
-							.run();
+						await tx.insert(stockMovements).values({
+							bundleId,
+							type: 'penyesuaian',
+							quantityChange: d.stock,
+							stockAfter: d.stock,
+							referenceType: 'manual',
+							note: INITIAL_BUNDLE_STOCK_NOTE,
+							createdBy: admin.id
+						});
 					}
 
-					logActivity(
+					await logActivity(
 						admin.id,
 						'bundle.create',
 						'bundle',
-						res.id,
+						bundleId,
 						`Paket bundling dibuat: ${d.name} (${d.items.length} item)`,
 						tx
 					);

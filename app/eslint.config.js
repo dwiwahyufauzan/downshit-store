@@ -37,6 +37,16 @@ export default defineConfig(
 		}
 	},
 	{
+		// Seluruh akses database asinkron (mysql2): lupa `await` = query tidak jalan / hasil berupa Promise
+		files: ['src/**/*.ts', 'src/**/*.svelte', 'scripts/**/*.ts', 'tests/**/*.ts'],
+		languageOptions: { parserOptions: { projectService: true } },
+		rules: {
+			'@typescript-eslint/no-floating-promises': 'error',
+			'@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
+			'@typescript-eslint/await-thenable': 'error'
+		}
+	},
+	{
 		rules: {
 			'svelte/no-navigation-without-resolve': 'off'
 		}

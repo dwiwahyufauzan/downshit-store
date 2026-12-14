@@ -24,7 +24,7 @@ export const load = async ({ locals }) => {
 		.orderBy(products.name);
 
 	// Produk ber-ukuran: baris pembelian wajib memilih ukuran (stok ditambahkan per ukuran)
-	const sizesOf = getSizesFor(
+	const sizesOf = await getSizesFor(
 		db,
 		allProducts.map((p) => p.id)
 	);

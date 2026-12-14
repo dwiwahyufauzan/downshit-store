@@ -5,8 +5,7 @@
  *
  * Pakai:  npm run db:seed-ukuran   (jalankan db:migrate-sync dulu)
  */
-import 'dotenv/config';
-import Database from 'better-sqlite3';
+import { openDb } from './_db';
 
 if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'true') {
 	throw new Error(
@@ -14,8 +13,7 @@ if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PROD !== 'tr
 	);
 }
 
-const sqlite = new Database(process.env.DATABASE_URL || 'downshit.db');
-sqlite.pragma('foreign_keys = ON');
+const { q, tx, close } = openDb();
 
 const LETTERS = ['S', 'M', 'L', 'XL'];
 const WAIST = ['28', '30', '32', '34'];
@@ -29,24 +27,26 @@ function split(total: number): number[] {
 	return parts;
 }
 
-const targets = sqlite
-	.prepare(
+try {
+	const targets = await q.all<{ id: number; name: string; stock: number; cat: string }>(
 		`SELECT p.id, p.name, p.stock, c.slug AS cat FROM products p
 		 JOIN categories c ON c.id = p.category_id
 		 WHERE p.deleted_at IS NULL AND c.slug IN ('kaos','hoodie','celana')
 		   AND NOT EXISTS (SELECT 1 FROM product_sizes s WHERE s.product_id = p.id)`
-	)
-	.all() as { id: number; name: string; stock: number; cat: string }[];
+	);
 
-const insert = sqlite.prepare(
-	'INSERT INTO product_sizes (product_id, label, stock, sort_order) VALUES (?, ?, ?, ?)'
-);
-const run = sqlite.transaction(() => {
-	for (const p of targets) {
-		const labels = p.cat === 'celana' ? WAIST : LETTERS;
-		split(p.stock).forEach((n, i) => insert.run(p.id, labels[i], n, i));
-	}
-});
-run();
+	await tx(async (t) => {
+		for (const p of targets) {
+			const labels = p.cat === 'celana' ? WAIST : LETTERS;
+			for (const [i, n] of split(p.stock).entries())
+				await t.run(
+					'INSERT INTO product_sizes (product_id, label, stock, sort_order) VALUES (?, ?, ?, ?)',
+					[p.id, labels[i], n, i]
+				);
+		}
+	});
 
-console.log(`Produk diberi ukuran: ${targets.length}`);
+	console.log(`Produk diberi ukuran: ${targets.length}`);
+} finally {
+	await close();
+}

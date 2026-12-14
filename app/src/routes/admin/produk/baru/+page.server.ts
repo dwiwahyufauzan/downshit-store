@@ -74,11 +74,11 @@ export const actions = {
 		const d = parsed.data;
 
 		// Kategori harus ada (cegah error foreign key = 500)
-		const cat = await db
+		const [cat] = await db
 			.select({ id: categories.id })
 			.from(categories)
 			.where(eq(categories.id, d.categoryId))
-			.get();
+			.limit(1);
 		if (!cat) {
 			const errors: ProductFormErrors = {
 				categoryId: ['Kategori tidak ditemukan. Pilih kategori yang tersedia.']
@@ -108,58 +108,51 @@ export const actions = {
 		for (let attempt = 0; attempt < 3 && !saved; attempt++) {
 			const slug = await uniqueSlug(products, products.slug, slugify(d.name));
 			try {
-				await transact((tx) => {
-					const res = tx
-						.insert(products)
-						.values({
-							name: d.name,
-							slug,
-							categoryId: d.categoryId,
-							description: d.description ?? null,
-							price: d.price,
-							weightGrams: d.weightGrams,
-							stock: d.stock,
-							imageUrl,
-							isBundleable: d.isBundleable,
-							voucherEligible: d.voucherEligible,
-							isActive: d.isActive
-						})
-						.returning({ id: products.id })
-						.get();
+				await transact(async (tx) => {
+					const [res] = await tx.insert(products).values({
+						name: d.name,
+						slug,
+						categoryId: d.categoryId,
+						description: d.description ?? null,
+						price: d.price,
+						weightGrams: d.weightGrams,
+						stock: d.stock,
+						imageUrl,
+						isBundleable: d.isBundleable,
+						voucherEligible: d.voucherEligible,
+						isActive: d.isActive
+					});
+					const productId = Number(res.insertId);
 
 					// Simpan seluruh foto ke tabel galeri produk
 					for (let i = 0; i < uploadedUrls.length; i++) {
-						tx.insert(productImages)
-							.values({
-								productId: res.id,
-								imageUrl: uploadedUrls[i],
-								sortOrder: i
-							})
-							.run();
+						await tx.insert(productImages).values({
+							productId,
+							imageUrl: uploadedUrls[i],
+							sortOrder: i
+						});
 					}
 
 					if (hasSizes) {
 						// Stok awal per ukuran (mutasi "stok awal" dibuat per ukuran) + total produk = jumlahnya
-						createInitialSizes(tx, res.id, sizes.data, admin.id);
+						await createInitialSizes(tx, productId, sizes.data, admin.id);
 					} else if (d.stock > 0) {
-						tx.insert(stockMovements)
-							.values({
-								productId: res.id,
-								type: 'penyesuaian',
-								quantityChange: d.stock,
-								stockAfter: d.stock,
-								referenceType: 'manual',
-								note: INITIAL_STOCK_NOTE,
-								createdBy: admin.id
-							})
-							.run();
+						await tx.insert(stockMovements).values({
+							productId,
+							type: 'penyesuaian',
+							quantityChange: d.stock,
+							stockAfter: d.stock,
+							referenceType: 'manual',
+							note: INITIAL_STOCK_NOTE,
+							createdBy: admin.id
+						});
 					}
 
-					logActivity(
+					await logActivity(
 						admin.id,
 						'product.create',
 						'product',
-						res.id,
+						productId,
 						`Produk baru dibuat: ${d.name}`,
 						tx
 					);
