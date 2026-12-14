@@ -51,9 +51,10 @@ jobs:
       - name: Pasang dependensi
         run: npm ci
 
-      # klien mysql/mysqldump dipakai tes backup/restore (dilewati otomatis bila tidak ada)
-      - name: Pasang klien MySQL
-        run: sudo apt-get update && sudo apt-get install -y mysql-client
+      # Runner sudah membawa klien mysql/mysqldump (dipakai tes backup/restore). JANGAN `apt install mysql-client`:
+      # itu meng-upgrade mysql-server bawaan runner dan postinst-nya gagal. Tes dilewati otomatis bila klien tak ada.
+      - name: Versi klien MySQL (informasi)
+        run: mysql --version || true; mysqldump --version || true
 
       - name: Cek tipe (svelte-check)
         run: npm run check
